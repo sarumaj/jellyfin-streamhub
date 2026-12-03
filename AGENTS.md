@@ -40,5 +40,6 @@ dotnet build -c Release
 dotnet test
 dotnet format --verify-no-changes
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .forgejo/workflows/*.yml
 python -m unittest discover -s tv-bridge/tests   # with tv-bridge/requirements.txt installed
 ```

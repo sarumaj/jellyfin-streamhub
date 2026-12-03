@@ -57,7 +57,8 @@ jobs:
 
       # The image's packages, as its Dockerfile installs them (from wheels, by their hashes).
       - name: Packages
-        run: pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r tv-bridge/requirements.txt
+        run: |
+          pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r tv-bridge/requirements.txt
 
       - name: Tests
         run: python -m unittest discover -s tv-bridge/tests -v
