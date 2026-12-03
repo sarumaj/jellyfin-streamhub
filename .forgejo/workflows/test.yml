@@ -42,6 +42,27 @@ jobs:
           apt-get update -qq && apt-get install -y -qq nodejs >/dev/null
           node --check src/Jellyfin.Plugin.StreamHub/Web/streamhub.js
 
+  tv-bridge:
+    runs-on: docker
+    container: docker.io/library/python:3.13.11-slim-trixie@sha256:2b9c9803c6a287cafa0a8c917211dddd23dcd2016f049690ee5219f5d3f1636e
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        run: |
+          apt-get update -qq && apt-get install -y -qq git >/dev/null
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      # The image's packages, as its Dockerfile installs them (from wheels, by their hashes).
+      - name: Packages
+        run: |
+          pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r tv-bridge/requirements.txt
+
+      - name: Tests
+        run: python -m unittest discover -s tv-bridge/tests -v
+
   markdown:
     runs-on: docker
     container: docker.io/library/node:24.22.3-trixie@sha256:770709aad57b8fdddbad76e76ce88139b9f8411eff7339bb0d923558498550b4

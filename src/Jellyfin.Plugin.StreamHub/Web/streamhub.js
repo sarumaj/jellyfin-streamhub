@@ -234,7 +234,7 @@
     }
     if (response && response.ok) {
       const result = await response.json();
-      if (result.mode === 'app') toast(t('onTvSearch', { provider: provider.Name, tv: tv.Label, title }));
+      if ((result.Mode || result.mode) === 'app') toast(t('onTvSearch', { provider: provider.Name, tv: tv.Label, title }));
       remember(item);
       return;
     }
