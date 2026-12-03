@@ -23,10 +23,8 @@ namespace Jellyfin.Plugin.StreamHub.Api;
 [ApiController]
 [Route("StreamHub/Tv")]
 [Authorize]
-public class TvController : ControllerBase
+public class TvController : CatalogTitleController
 {
-    private readonly ILibraryManager _library;
-    private readonly IUserManager _users;
     private readonly IHttpClientFactory _http;
 
     /// <summary>Initializes a new instance of the <see cref="TvController"/> class.</summary>
@@ -34,9 +32,8 @@ public class TvController : ControllerBase
     /// <param name="users">Jellyfin's users.</param>
     /// <param name="http">Jellyfin's HTTP clients.</param>
     public TvController(ILibraryManager library, IUserManager users, IHttpClientFactory http)
+        : base(library, users)
     {
-        _library = library;
-        _users = users;
         _http = http;
     }
 
@@ -79,21 +76,10 @@ public class TvController : ControllerBase
             return NotFound("No such TV.");
         }
 
-        var item = _library.GetItemById(request.Item);
-        var user = User.FindFirst("Jellyfin-UserId")?.Value is { } userId && Guid.TryParse(userId, out var guid)
-            ? _users.GetUserById(guid)
-            : null;
-        if (item is null || user is null || !item.IsVisible(user))
+        var (item, provider, error) = CatalogTitle(request.Item, config);
+        if (error is not null || item is null || provider is null)
         {
-            return NotFound("No such title.");
-        }
-
-        var provider = item.ProviderIds.TryGetValue(StreamHubController.ProviderIdKey, out var key)
-            ? config.Providers.FirstOrDefault(p => p.Key == key)
-            : null;
-        if (provider is null)
-        {
-            return Conflict("Not a catalog title.");
+            return error ?? NotFound();
         }
 
         if (item.Tags.Contains(CatalogLibrary.TagEnded))

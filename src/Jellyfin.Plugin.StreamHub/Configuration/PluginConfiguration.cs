@@ -47,6 +47,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets Wikidata's SPARQL address; empty: Wikidata's (another for tests).</summary>
     public string WikidataUrl { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets MediathekViewWeb's API address; empty: MediathekViewWeb's (another for tests).</summary>
+    public string MediathekApiUrl { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the providers, in order of preference: a title several offer belongs to the
     /// first. The presets (<see cref="ProviderPresets"/>) on the first start.
