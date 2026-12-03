@@ -59,6 +59,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets the address of tv-bridge (the sidecar that opens titles on TVs); empty: none.</summary>
     public string TvBridgeUrl { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the key tv-bridge wants (its TV_BRIDGE_TOKEN).</summary>
+    public string TvBridgeToken { get; set; } = string.Empty;
+
     /// <summary>Gets or sets the TVs "Play on TV" offers.</summary>
     public List<Tv> Tvs { get; set; } = new();
 

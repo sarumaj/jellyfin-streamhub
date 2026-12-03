@@ -5,8 +5,8 @@ offer: a catalog of their titles, with posters, descriptions and your watched ma
 own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
 or on your TV, and back in Jellyfin you are asked whether you watched it.
 
-**Status:** in development: the plugin, its settings, the web script and the catalog work;
-*Play on TV*, saving from the German Mediathek and releases follow ([Roadmap](#roadmap)).
+**Status:** in development: the plugin, its settings, the web script, the catalog and *Play on
+TV* work; saving from the German Mediathek and releases follow ([Roadmap](#roadmap)).
 
 ## What it does
 
@@ -23,9 +23,10 @@ or on your TV, and back in Jellyfin you are asked whether you watched it.
   it, or its search where no id is known. On a phone, the page opens in the provider's app.
 - **Watched:** back in Jellyfin, the question *Did you watch …?* marks the title (for a series,
   the next episode) as watched.
-- **Play on TV** (with tv-bridge, a small container): Play asks where; on an Android TV or Apple
-  TV the provider's app opens with the title. A TV that does not answer offers the phone, to cast
-  from.
+- **Play on TV** (with [tv-bridge](tv-bridge/README.md), a small container in the home network):
+  Play asks where; on an Android TV, Google TV or Apple TV the provider's app opens with the
+  title (its page where the provider has a link, else the app). A TV that does not answer offers
+  the phone, to cast from.
 - **Mediathek** (Germany, optional): an ARD or ZDF title lists its videos in the Mediathek, and
   a chosen one is saved into your library.
 
@@ -55,7 +56,7 @@ files: the plugin adds it to the page as Jellyfin serves it.
 | Popular films/series | how many of each provider's most popular titles the catalog holds                     |
 | Grace days           | how long a title no provider offers any more stays, marked                            |
 | Providers            | in order of preference (presets: Netflix, Disney+, Prime Video, Apple TV, Paramount+) |
-| tv-bridge, TVs       | the sidecar's address and your TVs, for *Play on TV*                                  |
+| tv-bridge, TVs       | the sidecar's address, its key and your TVs (name, label, kind), for *Play on TV*     |
 | Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
 
 A provider names its TMDB ids, the kinds of offer that count (subscription, free, with ads), its

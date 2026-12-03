@@ -16,6 +16,9 @@ sidecar for the TVs.
     metadata provider that keeps the marks (`CatalogMarks`), the scheduled task.
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
+- `tv-bridge/`: the sidecar for *Play on TV* (Python: `tv_bridge.py`, its image, its packages
+  pinned with hashes in `requirements.txt`, unittest tests). It only talks to the TVs; the plugin
+  (`Api/TvController.cs`) checks the session and decides what opens.
 
 ## Rules
 
@@ -37,4 +40,5 @@ dotnet build -c Release
 dotnet test
 dotnet format --verify-no-changes
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+python -m unittest discover -s tv-bridge/tests   # with tv-bridge/requirements.txt installed
 ```

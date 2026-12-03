@@ -60,6 +60,9 @@
             <input is="emby-input" type="url" id="TvBridgeUrl" label="tv-bridge's address (e.g. http://tv-bridge:8080); empty: no TVs" />
           </div>
           <div class="inputContainer">
+            <input is="emby-input" type="password" id="TvBridgeToken" label="tv-bridge's key (its TV_BRIDGE_TOKEN)" />
+          </div>
+          <div class="inputContainer">
             <textarea is="emby-textarea" id="Tvs" rows="4" label="TVs (JSON: Name, Label, Kind android or apple)"></textarea>
           </div>
 
@@ -80,7 +83,7 @@
     <script type="text/javascript">
       (function () {
         const pluginId = '6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41';
-        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'MediathekFolder'];
+        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'TvBridgeToken', 'MediathekFolder'];
         const page = document.querySelector('#StreamHubConfigPage');
         page.addEventListener('pageshow', function () {
           Dashboard.showLoadingMsg();
