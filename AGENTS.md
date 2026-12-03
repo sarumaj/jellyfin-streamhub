@@ -11,6 +11,9 @@ sidecar for the TVs.
     presets, `configPage.html`.
   - `Injection/`: the middleware that adds the web script to the web client's page.
   - `Api/`: the script's endpoints (`/StreamHub/…`).
+  - `Catalog/`: the catalog: TMDB's and Wikidata's clients, the sync (`CatalogSync`, no Jellyfin
+    types: tested with a stand-in), Jellyfin's side (`CatalogLibrary`: libraries, marks), the
+    metadata provider that keeps the marks (`CatalogMarks`), the scheduled task.
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
 
