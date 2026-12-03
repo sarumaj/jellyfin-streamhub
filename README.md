@@ -5,8 +5,8 @@ offer: a catalog of their titles, with posters, descriptions and your watched ma
 own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
 or on your TV, and back in Jellyfin you are asked whether you watched it.
 
-**Status:** in development: the plugin, its settings, the web script, the catalog, *Play on TV*
-and saving from the German Mediathek work; releases follow ([Roadmap](#roadmap)).
+**Status:** the plugin, its settings, the web script, the catalog, *Play on TV* and saving
+from the German Mediathek work; releases come from the release bot ([Releases](#releases)).
 
 ## What it does
 
