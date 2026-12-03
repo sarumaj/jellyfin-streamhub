@@ -1,0 +1,37 @@
+# jellyfin-streamhub
+
+A Jellyfin plugin (C#, .NET 10, Jellyfin 12.4's packages): a catalog of streaming services'
+titles in Jellyfin, a web script that hands a title to the provider's app or a TV, and a
+sidecar for the TVs.
+
+## Layout
+
+- `src/Jellyfin.Plugin.StreamHub/`: the plugin.
+  - `Plugin.cs`: the plugin, its settings page; `Configuration/`: the settings, the provider
+    presets, `configPage.html`.
+  - `Injection/`: the middleware that adds the web script to the web client's page.
+  - `Api/`: the script's endpoints (`/StreamHub/…`).
+  - `Web/streamhub.js`: the web client's script (embedded).
+- `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
+
+## Rules
+
+- General: no names of one deployment (hosts, people, domains) in code, docs or examples;
+  examples use `example.org` and the documentation addresses (`192.0.2.0/24`).
+- No token, API key or password in logs, errors or the web client.
+- Jellyfin's assemblies are referenced with `ExcludeAssets="runtime"`: never shipped.
+- The settings are kept by Jellyfin's XmlSerializer: lists are settable, without defaults that
+  a load would add to (`Initialized` puts the presets in once).
+- SPDX header `GPL-3.0-or-later` on every source file.
+- Commits are Conventional Commits, without co-author or attribution lines.
+- CI's tools and images are pinned to releases (images also to digests).
+- Markdown: lines of at most 100 characters (tables and code excepted), tables aligned.
+
+## Checks
+
+```sh
+dotnet build -c Release
+dotnet test
+dotnet format --verify-no-changes
+npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+```

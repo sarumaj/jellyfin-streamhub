@@ -1,0 +1,14 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>dawid/renovate-config",
+    "docker:pinDigests"
+  ],
+  "packageRules": [
+    {
+      "description": "Jellyfin's packages move together, and only with the server version the plugin targets",
+      "matchPackageNames": ["Jellyfin.*"],
+      "groupName": "Jellyfin"
+    }
+  ]
+}

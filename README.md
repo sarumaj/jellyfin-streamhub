@@ -1,0 +1,79 @@
+# StreamHub for Jellyfin
+
+A Jellyfin plugin that makes Jellyfin the one place to browse what your streaming services
+offer: a catalog of their titles, with posters, descriptions and your watched marks beside your
+own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
+or on your TV, and back in Jellyfin you are asked whether you watched it.
+
+**Status:** in development. This first milestone installs the plugin, its settings page and
+the web client's script (the handoff, the watched question); the catalog itself, *Play on TV*
+and saving from the German Mediathek follow ([Roadmap](#roadmap)).
+
+## What it does
+
+- **The catalog:** for each provider you subscribe to, its most popular films and series in
+  your region (TMDB's discover, which uses JustWatch's availability data), and titles you name,
+  as placeholders in libraries of their own. Jellyfin fetches their metadata and artwork as for
+  any title. A title the provider no longer offers is marked, then goes.
+- **The handoff:** the plugin adds a small script to Jellyfin's web client (and so to the
+  Android and iOS apps, which show it): **Play** on a catalog title opens the provider's page of
+  it, or its search where no id is known. On a phone, the page opens in the provider's app.
+- **Watched:** back in Jellyfin, the question *Did you watch …?* marks the title (for a series,
+  the next episode) as watched.
+- **Play on TV** (with tv-bridge, a small container): Play asks where; on an Android TV or Apple
+  TV the provider's app opens with the title. A TV that does not answer offers the phone, to cast
+  from.
+- **Mediathek** (Germany, optional): an ARD or ZDF title lists its videos in the Mediathek, and
+  a chosen one is saved into your library.
+
+Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
+own players play them. StreamHub never touches a stream.
+
+## Install
+
+Requires Jellyfin 12.4 or later.
+
+1. In Jellyfin's dashboard, *Plugins*, *Repositories*, add the repository
+   `https://git.ciepiela.org/dawid/jellyfin-streamhub/raw/branch/main/manifest.json` (from the
+   first release on).
+2. Install *StreamHub* from the catalog and restart Jellyfin.
+3. In *Plugins*, *StreamHub*: your TMDB API key (themoviedb.org, *Settings*, *API*, free for
+   personal use), your region, and the providers you subscribe to.
+
+The script reaches the web client without any other plugin and without changing Jellyfin's
+files: the plugin adds it to the page as Jellyfin serves it.
+
+## Settings
+
+| Setting              | What                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| TMDB API key         | TMDB's v3 key or v4 read access token; without it, no catalog                         |
+| Region, language     | whose offers count (e.g. US, GB, DE), and the metadata's language                     |
+| Popular films/series | how many of each provider's most popular titles the catalog holds                     |
+| Grace days           | how long a title no provider offers any more stays, marked                            |
+| Providers            | in order of preference (presets: Netflix, Disney+, Prime Video, Apple TV, Paramount+) |
+| tv-bridge, TVs       | the sidecar's address and your TVs, for *Play on TV*                                  |
+| Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
+
+A provider names its TMDB ids, the kinds of offer that count (subscription, free, with ads), its
+title pages (`{id}`: its own id, which Wikidata's property gives) and its search (`{title}`),
+and its TV apps.
+
+## Roadmap
+
+1. The plugin, its settings, the web script (handoff, watched) — this milestone.
+2. The catalog sync as a scheduled task: TMDB, Wikidata, placeholders, ended titles.
+3. tv-bridge (Android TV's remote protocol, Apple TV's Companion protocol) as a container of
+   this repository, and *Play on TV*.
+4. Saving from the Mediathek (MediathekViewWeb) into the library.
+5. Releases with a plugin repository manifest.
+
+## Data and responsibility
+
+The catalog's data comes from TMDB (themoviedb.org; this product uses the TMDB API but is not
+endorsed or certified by TMDB), its availability from JustWatch through TMDB, the providers'
+own ids from Wikidata. Check the providers' and TMDB's terms where you use it.
+
+## License
+
+GPL-3.0-or-later ([LICENSE](LICENSE)), as Jellyfin's.

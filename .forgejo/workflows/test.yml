@@ -1,0 +1,58 @@
+# The checks of every change: pushes to main and pull requests. Every tool and image is pinned
+# to a release (images also to their digest).
+name: Test
+enable-email-notifications: true
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    runs-on: docker
+    container: mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check out
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      # Warnings are errors (the projects' TreatWarningsAsErrors, the analyzers' Recommended set).
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Tests
+        run: dotnet test -c Release --no-build
+
+      - name: Format
+        run: dotnet format --verify-no-changes
+
+      - name: JavaScript
+        run: |
+          apt-get update -qq && apt-get install -y -qq nodejs >/dev/null
+          node --check src/Jellyfin.Plugin.StreamHub/Web/streamhub.js
+
+  markdown:
+    runs-on: docker
+    container: docker.io/library/node:24.22.3-trixie@sha256:770709aad57b8fdddbad76e76ce88139b9f8411eff7339bb0d923558498550b4
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: markdownlint
+        run: npx --yes markdownlint-cli2@0.24.2 "**/*.md"

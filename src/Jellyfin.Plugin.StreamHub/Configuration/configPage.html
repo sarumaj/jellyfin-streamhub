@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>StreamHub</title>
+</head>
+<body>
+  <div id="StreamHubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
+    <div data-role="content">
+      <div class="content-primary">
+        <form id="StreamHubConfigForm">
+          <h2>StreamHub</h2>
+          <p>A catalog of what your streaming services offer: playing a title opens it in the provider's app
+            or site (or on a TV). Availability data: JustWatch, through TMDB.</p>
+
+          <h3>Catalog</h3>
+          <div class="inputContainer">
+            <input is="emby-input" type="password" id="TmdbApiKey" label="TMDB API key (a v3 key or a v4 read access token)" />
+            <div class="fieldDescription">From themoviedb.org, Settings, API. Without it, no catalog.</div>
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="Region" label="Region (ISO country code, e.g. US, GB, DE)" maxlength="2" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="Language" label="Language of the metadata (e.g. en, de)" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="number" id="PopularMovies" min="0" max="500" label="Most popular films per provider" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="number" id="PopularSeries" min="0" max="200" label="Most popular series per provider" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="number" id="GraceDays" min="0" max="365" label="Days a title no provider offers any more stays, marked" />
+          </div>
+          <div class="inputContainer">
+            <textarea is="emby-textarea" id="Providers" rows="16" label="Providers (JSON, in order of preference)"></textarea>
+            <div class="fieldDescription">Each: Key, Name, TmdbIds, Monetization (flatrate, free, ads), MovieUrl and
+              SeriesUrl ({id}), SearchUrl ({title}), WikidataMovie and WikidataSeries (properties of the provider's
+              own ids), AndroidTvApp, AppleTvApp, TvLinks, Mediathek, Popular.</div>
+          </div>
+
+          <h3>Play on TV</h3>
+          <div class="inputContainer">
+            <input is="emby-input" type="url" id="TvBridgeUrl" label="tv-bridge's address (e.g. http://tv-bridge:8080); empty: no TVs" />
+          </div>
+          <div class="inputContainer">
+            <textarea is="emby-textarea" id="Tvs" rows="4" label="TVs (JSON: Name, Label, Kind android or apple)"></textarea>
+          </div>
+
+          <h3>Mediathek</h3>
+          <label class="checkboxContainer">
+            <input is="emby-checkbox" type="checkbox" id="MediathekSaving" />
+            <span>Let people save ARD and ZDF videos into the library (Germany)</span>
+          </label>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="MediathekFolder" label="Folder of the saved videos (in one of Jellyfin's libraries)" />
+          </div>
+
+          <p id="StreamHubError" class="fieldDescription" style="color: #ff8a80"></p>
+          <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+        </form>
+      </div>
+    </div>
+    <script type="text/javascript">
+      (function () {
+        const pluginId = '6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41';
+        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'TvBridgeUrl', 'MediathekFolder'];
+        const page = document.querySelector('#StreamHubConfigPage');
+        page.addEventListener('pageshow', function () {
+          Dashboard.showLoadingMsg();
+          ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+            fields.forEach(function (name) { page.querySelector('#' + name).value = config[name]; });
+            page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
+            page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
+            page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
+            Dashboard.hideLoadingMsg();
+          });
+        });
+        page.querySelector('#StreamHubConfigForm').addEventListener('submit', function (event) {
+          event.preventDefault();
+          const error = page.querySelector('#StreamHubError');
+          error.textContent = '';
+          let providers, tvs;
+          try {
+            providers = JSON.parse(page.querySelector('#Providers').value || '[]');
+            tvs = JSON.parse(page.querySelector('#Tvs').value || '[]');
+          } catch (e) {
+            error.textContent = 'Not valid JSON: ' + e.message;
+            return false;
+          }
+          Dashboard.showLoadingMsg();
+          ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+            fields.forEach(function (name) {
+              const value = page.querySelector('#' + name).value;
+              config[name] = typeof config[name] === 'number' ? Number(value) : value;
+            });
+            config.Region = config.Region.toUpperCase();
+            config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
+            config.Providers = providers;
+            config.Tvs = tvs;
+            ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
+          });
+          return false;
+        });
+      })();
+    </script>
+  </div>
+</body>
+</html>

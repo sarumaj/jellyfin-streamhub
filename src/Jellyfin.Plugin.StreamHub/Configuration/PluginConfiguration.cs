@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Collections.Generic;
+using MediaBrowser.Model.Plugins;
+
+// Jellyfin keeps the settings with XmlSerializer, which needs settable lists.
+#pragma warning disable CA2227
+
+namespace Jellyfin.Plugin.StreamHub.Configuration;
+
+/// <summary>The plugin's settings, kept by Jellyfin (its settings page edits them).</summary>
+public class PluginConfiguration : BasePluginConfiguration
+{
+    /// <summary>Gets or sets the country whose offers count (ISO 3166-1, e.g. DE, US, GB).</summary>
+    public string Region { get; set; } = "US";
+
+    /// <summary>Gets or sets TMDB's API key (a v3 key, or a v4 read access token). Empty: no catalog.</summary>
+    public string TmdbApiKey { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the language of the catalog's metadata (e.g. en, de).</summary>
+    public string Language { get; set; } = "en";
+
+    /// <summary>Gets or sets how many of each provider's most popular films the catalog holds.</summary>
+    public int PopularMovies { get; set; } = 100;
+
+    /// <summary>Gets or sets how many of each provider's most popular series the catalog holds.</summary>
+    public int PopularSeries { get; set; } = 30;
+
+    /// <summary>Gets or sets how many days a title no provider offers any more stays, marked ended.</summary>
+    public int GraceDays { get; set; } = 14;
+
+    /// <summary>
+    /// Gets or sets the providers, in order of preference: a title several offer belongs to the
+    /// first. The presets (<see cref="ProviderPresets"/>) on the first start.
+    /// </summary>
+    public List<Provider> Providers { get; set; } = new();
+
+    /// <summary>Gets or sets a value indicating whether the presets were put in (once, on the first start).</summary>
+    public bool Initialized { get; set; }
+
+    /// <summary>Gets or sets the address of tv-bridge (the sidecar that opens titles on TVs); empty: none.</summary>
+    public string TvBridgeUrl { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the TVs "Play on TV" offers.</summary>
+    public List<Tv> Tvs { get; set; } = new();
+
+    /// <summary>Gets or sets a value indicating whether Mediathek titles (ARD, ZDF) can be saved into the library.</summary>
+    public bool MediathekSaving { get; set; }
+
+    /// <summary>Gets or sets the folder saved Mediathek videos go to (a folder of one of Jellyfin's libraries).</summary>
+    public string MediathekFolder { get; set; } = string.Empty;
+}
