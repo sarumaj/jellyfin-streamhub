@@ -35,10 +35,24 @@
             <input is="emby-input" type="number" id="GraceDays" min="0" max="365" label="Days a title no provider offers any more stays, marked" />
           </div>
           <div class="inputContainer">
+            <textarea is="emby-textarea" id="Titles" rows="3" label="Titles to hold besides the popular ones (one per line: movie:603, tv:1399)"></textarea>
+            <div class="fieldDescription">TMDB's ids; a title counts only while one of the providers offers it.</div>
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="MoviesLibrary" label="Library of the films (made by the plugin)" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="SeriesLibrary" label="Library of the series (made by the plugin)" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="CatalogPath" label="Folder of the placeholders (empty: the plugin's data folder)" />
+          </div>
+          <div class="inputContainer">
             <textarea is="emby-textarea" id="Providers" rows="16" label="Providers (JSON, in order of preference)"></textarea>
             <div class="fieldDescription">Each: Key, Name, TmdbIds, Monetization (flatrate, free, ads), MovieUrl and
               SeriesUrl ({id}), SearchUrl ({title}), WikidataMovie and WikidataSeries (properties of the provider's
-              own ids), AndroidTvApp, AppleTvApp, TvLinks, Mediathek, Popular.</div>
+              own ids), AndroidTvApp, AppleTvApp, TvLinks, Mediathek, PopularMovies and PopularSeries (0: the
+              numbers above).</div>
           </div>
 
           <h3>Play on TV</h3>
@@ -66,7 +80,7 @@
     <script type="text/javascript">
       (function () {
         const pluginId = '6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41';
-        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'TvBridgeUrl', 'MediathekFolder'];
+        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'MediathekFolder'];
         const page = document.querySelector('#StreamHubConfigPage');
         page.addEventListener('pageshow', function () {
           Dashboard.showLoadingMsg();
@@ -75,6 +89,7 @@
             page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
             page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
             page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
+            page.querySelector('#Titles').value = (config.Titles || []).join('\n');
             Dashboard.hideLoadingMsg();
           });
         });
@@ -100,6 +115,7 @@
             config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
             config.Providers = providers;
             config.Tvs = tvs;
+            config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;

@@ -49,8 +49,11 @@ public class Provider
     /// <summary>Gets or sets MediathekViewWeb's channel (ARD, ZDF), empty: not a Mediathek.</summary>
     public string Mediathek { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets its own number of popular titles, 0: the plugin's.</summary>
-    public int Popular { get; set; }
+    /// <summary>Gets or sets its own number of popular films, 0: the plugin's.</summary>
+    public int PopularMovies { get; set; }
+
+    /// <summary>Gets or sets its own number of popular series, 0: the plugin's.</summary>
+    public int PopularSeries { get; set; }
 }
 
 /// <summary>A TV that "Play on TV" offers, reached by tv-bridge.</summary>

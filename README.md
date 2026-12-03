@@ -5,16 +5,19 @@ offer: a catalog of their titles, with posters, descriptions and your watched ma
 own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
 or on your TV, and back in Jellyfin you are asked whether you watched it.
 
-**Status:** in development. This first milestone installs the plugin, its settings page and
-the web client's script (the handoff, the watched question); the catalog itself, *Play on TV*
-and saving from the German Mediathek follow ([Roadmap](#roadmap)).
+**Status:** in development: the plugin, its settings, the web script and the catalog work;
+*Play on TV*, saving from the German Mediathek and releases follow ([Roadmap](#roadmap)).
 
 ## What it does
 
 - **The catalog:** for each provider you subscribe to, its most popular films and series in
   your region (TMDB's discover, which uses JustWatch's availability data), and titles you name,
-  as placeholders in libraries of their own. Jellyfin fetches their metadata and artwork as for
-  any title. A title the provider no longer offers is marked, then goes.
+  as placeholders in two libraries the plugin makes (*Streaming films*, *Streaming series*).
+  Jellyfin fetches their metadata and artwork as for any title. A scheduled task (*Sync the
+  streaming catalog*, daily at 4:30) keeps it: a title the provider no longer offers is marked,
+  then goes after the grace days. Each title carries its provider (tags `streamhub`,
+  `provider:<key>`, provider ids `StreamHub` and `StreamHubId`, the provider's own id from
+  Wikidata), set again by the plugin's metadata provider whenever Jellyfin refreshes it.
 - **The handoff:** the plugin adds a small script to Jellyfin's web client (and so to the
   Android and iOS apps, which show it): **Play** on a catalog title opens the provider's page of
   it, or its search where no id is known. On a phone, the page opens in the provider's app.
@@ -61,7 +64,7 @@ and its TV apps.
 
 ## Roadmap
 
-1. The plugin, its settings, the web script (handoff, watched) — this milestone.
+1. The plugin, its settings, the web script (handoff, watched).
 2. The catalog sync as a scheduled task: TMDB, Wikidata, placeholders, ended titles.
 3. tv-bridge (Android TV's remote protocol, Apple TV's Companion protocol) as a container of
    this repository, and *Play on TV*.

@@ -29,6 +29,24 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets how many days a title no provider offers any more stays, marked ended.</summary>
     public int GraceDays { get; set; } = 14;
 
+    /// <summary>Gets or sets titles to hold besides the popular ones, if a provider offers them: movie:&lt;TMDB id&gt; or tv:&lt;id&gt;.</summary>
+    public List<string> Titles { get; set; } = new();
+
+    /// <summary>Gets or sets the catalog's library of films (made by the plugin).</summary>
+    public string MoviesLibrary { get; set; } = "Streaming films";
+
+    /// <summary>Gets or sets the catalog's library of series.</summary>
+    public string SeriesLibrary { get; set; } = "Streaming series";
+
+    /// <summary>Gets or sets the folder of the placeholders; empty: the plugin's data folder.</summary>
+    public string CatalogPath { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets TMDB's API address; empty: TMDB's (another for tests).</summary>
+    public string TmdbApiUrl { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets Wikidata's SPARQL address; empty: Wikidata's (another for tests).</summary>
+    public string WikidataUrl { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the providers, in order of preference: a title several offer belongs to the
     /// first. The presets (<see cref="ProviderPresets"/>) on the first start.
