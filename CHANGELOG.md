@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-04
+
+### Added
+
+- **feeds:** save a feed's video into the library
+
 ## 0.3.0 - 2026-12-04
 
 ### Added
