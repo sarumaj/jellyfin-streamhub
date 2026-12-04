@@ -14,6 +14,9 @@ public class ScriptSettings
 
     /// <summary>Gets or sets the TVs (none without tv-bridge).</summary>
     public List<ScriptTv> Tvs { get; set; } = new();
+
+    /// <summary>Gets or sets a value indicating whether a feed's video may be saved into the library.</summary>
+    public bool FeedSaving { get; set; }
 }
 
 /// <summary>A provider as the script needs it.</summary>

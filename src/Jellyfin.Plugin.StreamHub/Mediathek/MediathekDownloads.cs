@@ -51,13 +51,27 @@ public class MediathekJob
 
     /// <summary>Gets or sets how often it failed.</summary>
     public int Tries { get; set; }
+
+    /// <summary>Gets or sets the video's path when not the Mediathek's (a saved feed video): kept as it is,
+    /// a file there already counts as saved.</summary>
+    public string Target { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets files to copy beside the video, by their names (a feed video's NFO, picture, subtitles).</summary>
+    public List<string> Copies { get; set; } = new();
+
+    /// <summary>Gets or sets the library to make on <see cref="LibraryFolder"/> (home videos) when not the Mediathek's.</summary>
+    public string Library { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets that library's folder.</summary>
+    public string LibraryFolder { get; set; } = string.Empty;
 }
 
 /// <summary>
-/// The Mediathek's downloads: a queue kept in the plugin's data folder (so a restart goes on), one
-/// download at a time into the Mediathek's libraries (made by the plugin), the subtitles beside
-/// the video, then a scan. A download that fails three times is dropped (logged). No conversion:
-/// the broadcasters' MP4 files are H.264 and AAC.
+/// The downloads: a queue kept in the plugin's data folder (so a restart goes on), one download at
+/// a time, then a scan. A Mediathek video goes into the Mediathek's libraries (made by the plugin),
+/// its subtitles beside it; a feed's video to its own target, with the files its folder has beside
+/// it (NFO, picture, subtitles), in its library (home videos, made by the plugin). A download that
+/// fails three times is dropped (logged). No conversion: the files are MP4 as they are.
 /// </summary>
 public partial class MediathekDownloads : BackgroundService
 {
@@ -121,6 +135,17 @@ public partial class MediathekDownloads : BackgroundService
         return cleaned.Length > 0 ? cleaned : "Untitled";
     }
 
+    /// <summary>Whether a job of that id waits in the queue.</summary>
+    /// <param name="id">The job's id.</param>
+    /// <returns>Whether it waits.</returns>
+    public bool Queued(string id)
+    {
+        lock (_lock)
+        {
+            return Load().Any(j => j.Id == id);
+        }
+    }
+
     /// <summary>Puts a job in the queue (once).</summary>
     /// <param name="job">The job.</param>
     public void Enqueue(MediathekJob job)
@@ -179,7 +204,12 @@ public partial class MediathekDownloads : BackgroundService
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var root = Root(config);
-        var target = Free(Target(root, job));
+        if (job.Target.Length > 0 && File.Exists(job.Target))
+        {
+            return true;
+        }
+
+        var target = job.Target.Length > 0 ? job.Target : Free(Target(root, job));
         var part = target + ".part";
         try
         {
@@ -195,6 +225,12 @@ public partial class MediathekDownloads : BackgroundService
                 }
             }
 
+            // The beside-files first: Jellyfin's scan finds the video with its metadata.
+            foreach (var copy in job.Copies.Where(File.Exists))
+            {
+                File.Copy(copy, Path.Combine(Path.GetDirectoryName(target)!, Path.GetFileName(copy)), overwrite: true);
+            }
+
             File.Move(part, target);
             if (job.Subtitle.Length > 0)
             {
@@ -203,7 +239,15 @@ public partial class MediathekDownloads : BackgroundService
             }
 
             LogSaved(job.Name, job.EpisodeTitle, target);
-            await EnsureLibrariesAsync(config, root).ConfigureAwait(false);
+            if (job.Library.Length > 0)
+            {
+                await EnsureLibraryAsync(job.Library, job.LibraryFolder).ConfigureAwait(false);
+            }
+            else
+            {
+                await EnsureLibrariesAsync(config, root).ConfigureAwait(false);
+            }
+
             await _library.ValidateMediaLibrary(new Progress<double>(), cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -244,6 +288,29 @@ public partial class MediathekDownloads : BackgroundService
         }
     }
 
+    /// <summary>Makes a home videos library on the folder where none of that name is.</summary>
+    /// <param name="name">The library's name.</param>
+    /// <param name="folder">Its folder.</param>
+    /// <returns>A task.</returns>
+    public async Task EnsureLibraryAsync(string name, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        if (_library.GetVirtualFolders().Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var options = new LibraryOptions
+        {
+            PathInfos = new[] { new MediaPathInfo(folder) },
+            EnableChapterImageExtraction = false,
+            ExtractChapterImagesDuringLibraryScan = false,
+            EnableTrickplayImageExtraction = false,
+            ExtractTrickplayImagesDuringLibraryScan = false,
+        };
+        await _library.AddVirtualFolder(name, CollectionTypeOptions.homevideos, options, refreshLibrary: false).ConfigureAwait(false);
+    }
+
     private static string Free(string path)
     {
         var candidate = path;
@@ -269,10 +336,10 @@ public partial class MediathekDownloads : BackgroundService
         File.Move(QueuePath() + ".tmp", QueuePath(), overwrite: true);
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Saved from the Mediathek: {Name} {Episode} into {Target}")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Saved: {Name} {Episode} into {Target}")]
     private partial void LogSaved(string name, string episode, string target);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Saving {Name} from the Mediathek failed (try {Try}): {Error}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Saving {Name} failed (try {Try}): {Error}")]
     private partial void LogFailed(string name, int @try, string error);
 
     [GeneratedRegex("[\\\\/:*?\"<>|\\x00-\\x1f]+")]

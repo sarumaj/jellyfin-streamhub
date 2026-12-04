@@ -36,7 +36,8 @@ from the German Mediathek work; releases come from the release bot ([Releases](#
   Germany.
 - **Feeds** (optional): videos that play as they are (MP4 at addresses anyone may fetch), from a
   feed in StreamHub's format ([Feeds](#feeds)), each feed in a library of its own. Jellyfin plays
-  them itself, with their subtitles.
+  them itself, with their subtitles. Where enabled, *Save to the library* downloads one into a
+  library of saved videos, where it stays when the feed drops it.
 
 Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
 own players play them. StreamHub never touches a stream.
@@ -75,6 +76,7 @@ kept in `catalog-runs.json` in the plugin's data folder; an error is kept withou
 | tv-bridge, TVs       | the sidecar's address, its key and your TVs (name, label, kind), for *Play on TV*     |
 | Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
 | Feeds                | each feed's key, library and source (a file or an http(s) address)                    |
+| Feed saving          | whether a feed's video can be saved, into which folder and library                    |
 
 A provider names its TMDB ids, the kinds of offer that count (subscription, free, with ads), its
 title pages (`{id}`: its own id, which Wikidata's property gives) and its search (`{title}`),
@@ -116,7 +118,15 @@ that cannot be read keeps its library as it was, and the task reports the failur
 - `image`: a JPEG or PNG; `subtitles`: WebVTT or SubRip by language code. Both are fetched
   once.
 
-Check the source's terms before writing a feed for it: StreamHub only plays what the feed lists.
+**Saving** (setting *Feed saving*, off by default): a feed video's page then has *Save to the
+library*, for everyone who sees it. The video is downloaded once, in the background (the
+Mediathek's queue: one at a time, three tries), to the saved videos' folder in the feed's folders
+(`<folder>/<feed's library>/<collection>/Title [id]/Title.mp4`), with its NFO, picture and
+subtitles, in a home videos library of its own (*Saved videos*, made by the plugin). It stays
+when the feed drops the video; the page then says *Saved in the library*.
+
+Check the source's terms before writing a feed for it: StreamHub only plays what the feed lists,
+and saves what someone chooses.
 
 ## Releases
 

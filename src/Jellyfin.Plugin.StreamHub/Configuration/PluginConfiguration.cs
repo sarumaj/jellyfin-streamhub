@@ -76,4 +76,13 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Gets or sets the feeds of videos that play as they are, each in a library of its own.</summary>
     public List<Feed> Feeds { get; set; } = new();
+
+    /// <summary>Gets or sets a value indicating whether people may save a feed's video into the library (downloaded once).</summary>
+    public bool FeedSaving { get; set; }
+
+    /// <summary>Gets or sets the folder of the saved feed videos (in a library of its own); empty: the plugin's data folder.</summary>
+    public string FeedSaveFolder { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the name of the saved feed videos' library (home videos, made by the plugin).</summary>
+    public string FeedSaveLibrary { get; set; } = "Saved videos";
 }

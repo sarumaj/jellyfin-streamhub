@@ -107,6 +107,16 @@
               a file Jellyfin reads or an http(s) address, in StreamHub's feed format (README, Feeds). The task Sync
               the feeds keeps them, daily.</div>
           </div>
+          <label class="checkboxContainer">
+            <input is="emby-checkbox" type="checkbox" id="FeedSaving" />
+            <span>Let people save a feed's video into the library (downloaded once; it stays when the feed drops it)</span>
+          </label>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="FeedSaveFolder" label="Folder of the saved feed videos (empty: the plugin's data folder)" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="FeedSaveLibrary" label="Library of the saved feed videos (home videos, made by the plugin)" />
+          </div>
 
           <p id="StreamHubError" class="fieldDescription" style="color: #ff8a80"></p>
           <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
@@ -116,13 +126,14 @@
     <script type="text/javascript">
       (function () {
         const pluginId = '6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41';
-        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'TvBridgeToken', 'MediathekFolder'];
+        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'TvBridgeToken', 'MediathekFolder', 'FeedSaveFolder', 'FeedSaveLibrary'];
         const page = document.querySelector('#StreamHubConfigPage');
         page.addEventListener('pageshow', function () {
           Dashboard.showLoadingMsg();
           ApiClient.getPluginConfiguration(pluginId).then(function (config) {
             fields.forEach(function (name) { page.querySelector('#' + name).value = config[name]; });
             page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
+            page.querySelector('#FeedSaving').checked = config.FeedSaving;
             page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
             page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
             page.querySelector('#Feeds').value = JSON.stringify(config.Feeds || [], null, 2);
@@ -224,6 +235,7 @@
             });
             config.Region = config.Region.toUpperCase();
             config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
+            config.FeedSaving = page.querySelector('#FeedSaving').checked;
             config.Providers = providers;
             config.Tvs = tvs;
             config.Feeds = feeds;
