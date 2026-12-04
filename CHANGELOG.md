@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-04
+
+### Added
+
+- **catalog:** the sync's status, its last runs and Sync now on the settings page
+
 ## 0.1.0 - 2026-12-04
 
 ### Added
