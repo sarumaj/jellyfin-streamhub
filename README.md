@@ -34,6 +34,9 @@ from the German Mediathek work; releases come from the release bot ([Releases](#
   episode named by its broadcast date), and stays when the Mediathek takes it down. A provider
   is a Mediathek by its setting `Mediathek` (`ARD`, `ZDF`). Saving for private use is allowed in
   Germany.
+- **Feeds** (optional): videos that play as they are (MP4 at addresses anyone may fetch), from a
+  feed in StreamHub's format ([Feeds](#feeds)), each feed in a library of its own. Jellyfin plays
+  them itself, with their subtitles.
 
 Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
 own players play them. StreamHub never touches a stream.
@@ -71,10 +74,49 @@ kept in `catalog-runs.json` in the plugin's data folder; an error is kept withou
 | Providers            | in order of preference (presets: Netflix, Disney+, Prime Video, Apple TV, Paramount+) |
 | tv-bridge, TVs       | the sidecar's address, its key and your TVs (name, label, kind), for *Play on TV*     |
 | Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
+| Feeds                | each feed's key, library and source (a file or an http(s) address)                    |
 
 A provider names its TMDB ids, the kinds of offer that count (subscription, free, with ads), its
 title pages (`{id}`: its own id, which Wikidata's property gives) and its search (`{title}`),
 and its TV apps.
+
+## Feeds
+
+A feed lists videos that play as they are: MP4 (or another format Jellyfin plays) at an address
+anyone may fetch, without copy protection. StreamHub knows no source of its own: something else
+writes the feed, from wherever the videos come from and as far as that source allows it, and
+StreamHub reads it from its file or address (setting *Source*). The task *Sync the feeds* (daily
+at 5:00, or at once in the dashboard's Scheduled Tasks) keeps each feed's library: a home videos
+library of the feed's *Library* name, made by the plugin, below the catalog's folder in
+`feeds/<key>`, its collections as folders. Per video a folder `Title [id]` with a `.strm` file
+holding the address, an NFO (title, description, date), its picture (`folder.jpg`) and
+subtitles. A video the feed no longer lists goes; a renamed or moved one keeps its folder. A feed
+that cannot be read keeps its library as it was, and the task reports the failure.
+
+```json
+{
+  "items": [
+    {
+      "id": "lesson-11",
+      "title": "A lesson",
+      "overview": "What it is about.",
+      "collection": "Children/Lessons",
+      "published": "2026-10-19",
+      "image": "https://cdn.example.org/lesson-11.jpg",
+      "video": "https://cdn.example.org/lesson-11_720p.mp4",
+      "subtitles": {"en": "https://cdn.example.org/lesson-11.vtt"}
+    }
+  ]
+}
+```
+
+- `id`: unique and lasting within the feed; `title` and `video` (http or https) are required.
+- `collection`: the folders it is in, `/` between them; empty: the library's top.
+- `published`: a date (`YYYY-MM-DD`; a longer ISO time is cut).
+- `image`: a JPEG or PNG; `subtitles`: WebVTT or SubRip by language code. Both are fetched
+  once.
+
+Check the source's terms before writing a feed for it: StreamHub only plays what the feed lists.
 
 ## Releases
 

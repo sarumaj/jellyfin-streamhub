@@ -73,4 +73,7 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Gets or sets the folder saved Mediathek videos go to (a folder of one of Jellyfin's libraries).</summary>
     public string MediathekFolder { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the feeds of videos that play as they are, each in a library of its own.</summary>
+    public List<Feed> Feeds { get; set; } = new();
 }

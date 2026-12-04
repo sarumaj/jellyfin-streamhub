@@ -16,6 +16,8 @@ sidecar for the TVs.
     metadata provider that keeps the marks (`CatalogMarks`), the scheduled task.
   - `Mediathek/`: MediathekViewWeb's search, the subtitles' conversion (TTML to SubRip), the
     downloads (a background service with its queue in the plugin's data folder).
+  - `Feeds/`: the feeds' format, the sync of a feed's folder (`FeedSync`, no Jellyfin types:
+    tested with a stand-in), the scheduled task that also makes the feeds' libraries.
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
 - `build/meta.json`: the plugin's metadata in its zip and the manifest; `scripts/`: the release's

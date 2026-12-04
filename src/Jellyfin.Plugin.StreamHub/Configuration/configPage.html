@@ -100,6 +100,14 @@
             <input is="emby-input" type="text" id="MediathekFolder" label="Folder of the saved videos (in one of Jellyfin's libraries)" />
           </div>
 
+          <h3>Feeds</h3>
+          <div class="inputContainer">
+            <textarea is="emby-textarea" id="Feeds" rows="5" label="Feeds of videos that play as they are (JSON: Key, Library, Source)"></textarea>
+            <div class="fieldDescription">Each feed gets a library of its own (home videos, made by the plugin). Source:
+              a file Jellyfin reads or an http(s) address, in StreamHub's feed format (README, Feeds). The task Sync
+              the feeds keeps them, daily.</div>
+          </div>
+
           <p id="StreamHubError" class="fieldDescription" style="color: #ff8a80"></p>
           <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
         </form>
@@ -117,6 +125,7 @@
             page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
             page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
             page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
+            page.querySelector('#Feeds').value = JSON.stringify(config.Feeds || [], null, 2);
             page.querySelector('#Titles').value = (config.Titles || []).join('\n');
             Dashboard.hideLoadingMsg();
           });
@@ -198,10 +207,11 @@
           event.preventDefault();
           const error = page.querySelector('#StreamHubError');
           error.textContent = '';
-          let providers, tvs;
+          let providers, tvs, feeds;
           try {
             providers = JSON.parse(page.querySelector('#Providers').value || '[]');
             tvs = JSON.parse(page.querySelector('#Tvs').value || '[]');
+            feeds = JSON.parse(page.querySelector('#Feeds').value || '[]');
           } catch (e) {
             error.textContent = 'Not valid JSON: ' + e.message;
             return false;
@@ -216,6 +226,7 @@
             config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
             config.Providers = providers;
             config.Tvs = tvs;
+            config.Feeds = feeds;
             config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
