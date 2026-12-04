@@ -14,6 +14,8 @@ sidecar for the TVs.
   - `Catalog/`: the catalog: TMDB's and Wikidata's clients, the sync (`CatalogSync`, no Jellyfin
     types: tested with a stand-in), Jellyfin's side (`CatalogLibrary`: libraries, marks), the
     metadata provider that keeps the marks (`CatalogMarks`), the scheduled task.
+  - `Mediathek/`: MediathekViewWeb's search, the subtitles' conversion (TTML to SubRip), the
+    downloads (a background service with its queue in the plugin's data folder).
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
 - `tv-bridge/`: the sidecar for *Play on TV* (Python: `tv_bridge.py`, its image, its packages
@@ -40,6 +42,6 @@ dotnet build -c Release
 dotnet test
 dotnet format --verify-no-changes
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"
-go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .forgejo/workflows/*.yml
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .forgejo/workflows/*.yml  # Forgejo's own keys aside
 python -m unittest discover -s tv-bridge/tests   # with tv-bridge/requirements.txt installed
 ```

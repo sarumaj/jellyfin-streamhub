@@ -5,8 +5,8 @@ offer: a catalog of their titles, with posters, descriptions and your watched ma
 own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
 or on your TV, and back in Jellyfin you are asked whether you watched it.
 
-**Status:** in development: the plugin, its settings, the web script, the catalog and *Play on
-TV* work; saving from the German Mediathek and releases follow ([Roadmap](#roadmap)).
+**Status:** in development: the plugin, its settings, the web script, the catalog, *Play on TV*
+and saving from the German Mediathek work; releases follow ([Roadmap](#roadmap)).
 
 ## What it does
 
@@ -27,8 +27,13 @@ TV* work; saving from the German Mediathek and releases follow ([Roadmap](#roadm
   Play asks where; on an Android TV, Google TV or Apple TV the provider's app opens with the
   title (its page where the provider has a link, else the app). A TV that does not answer offers
   the phone, to cast from.
-- **Mediathek** (Germany, optional): an ARD or ZDF title lists its videos in the Mediathek, and
-  a chosen one is saved into your library.
+- **Mediathek** (Germany, optional): an ARD or ZDF title of the catalog gets *Save from the
+  Mediathek*, which lists its videos there now (MediathekViewWeb's index; clips, audio
+  description and sign language left out). A chosen one is downloaded in the background with its
+  subtitles into two libraries the plugin makes, *Mediathek films* and *Mediathek series* (an
+  episode named by its broadcast date), and stays when the Mediathek takes it down. A provider
+  is a Mediathek by its setting `Mediathek` (`ARD`, `ZDF`). Saving for private use is allowed in
+  Germany.
 
 Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
 own players play them. StreamHub never touches a stream.
