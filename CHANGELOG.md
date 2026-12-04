@@ -5,3 +5,13 @@ version's section from the commits (Conventional Commits) and the hand-written U
 section.
 
 ## Unreleased
+
+## 0.1.0 - 2026-12-04
+
+### Added
+
+- **release:** releases with a plugin manifest and tv-bridge's image
+- **mediathek:** save ARD and ZDF videos into the library
+- **tv:** Play on TV through tv-bridge, a sidecar of this repository
+- **catalog:** the streaming catalog as a scheduled task
+- the plugin, its settings, and the web script's handoff
