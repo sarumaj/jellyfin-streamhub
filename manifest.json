@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.4.0.0",
+        "changelog": "\n### Added\n\n- **feeds:** save a feed's video into the library",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.4.0/jellyfin-streamhub_0.4.0.zip",
+        "checksum": "95e646d72a3970ae95b249ceae2c5e2c",
+        "timestamp": "2026-12-04T21:04:18Z"
+      },
+      {
         "version": "0.3.0.0",
         "changelog": "\n### Added\n\n- **feeds:** libraries of videos that play as they are, from a feed",
         "targetAbi": "12.4.0.0",
