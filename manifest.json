@@ -1,1 +1,21 @@
-[]
+[
+  {
+    "guid": "6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41",
+    "name": "StreamHub",
+    "description": "A catalog of your streaming services in Jellyfin: play hands a title to the provider's app or your TV.",
+    "overview": "Streaming catalog, handoff to the providers' apps, Play on TV, Mediathek",
+    "owner": "dawid",
+    "category": "General",
+    "imageUrl": "",
+    "versions": [
+      {
+        "version": "0.1.0.0",
+        "changelog": "\n### Added\n\n- **release:** releases with a plugin manifest and tv-bridge's image\n- **mediathek:** save ARD and ZDF videos into the library\n- **tv:** Play on TV through tv-bridge, a sidecar of this repository\n- **catalog:** the streaming catalog as a scheduled task\n- the plugin, its settings, and the web script's handoff",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.1.0/jellyfin-streamhub_0.1.0.zip",
+        "checksum": "19cde45fa57a4445e89abb98b43706e8",
+        "timestamp": "2026-12-04T05:22:35Z"
+      }
+    ]
+  }
+]
