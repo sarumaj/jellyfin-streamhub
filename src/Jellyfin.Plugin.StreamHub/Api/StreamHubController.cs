@@ -63,6 +63,7 @@ public class StreamHubController : ControllerBase
                     SearchUrl = p.SearchUrl,
                     Mediathek = config.MediathekSaving && p.Mediathek.Length > 0,
                 }),
+            FeedSaving = config.FeedSaving,
             Tvs = config.TvBridgeUrl.Length == 0
                 ? new()
                 : config.Tvs.Select(t => new ScriptTv { Name = t.Name, Label = t.Label.Length > 0 ? t.Label : t.Name }).ToList(),

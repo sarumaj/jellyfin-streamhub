@@ -9,6 +9,8 @@
  * - On returning, the question whether it was watched; "Watched" marks it in Jellyfin.
  * - A Mediathek title (ARD, ZDF), where enabled: "Save" lists its videos there, and a chosen one
  *   is fetched into the library.
+ * - A feed's video, where enabled: "Save to the library" downloads it into the saved videos'
+ *   library, where it stays when the feed drops it.
  *
  * The providers, their links and the TVs come from /StreamHub/Settings. Only Jellyfin's API and
  * the plugin's endpoints are called, with the page's session.
@@ -47,6 +49,9 @@
       choose: 'Which one should be saved into the library?',
       saved: 'Saved: in the library within the hour',
       close: 'Close',
+      saveFeed: 'Save to the library',
+      feedQueued: 'Being saved into the library',
+      feedSaved: 'Saved in the library',
     },
     de: {
       opening: 'Wird in {provider} geöffnet',
@@ -69,6 +74,9 @@
       choose: 'Welches soll in die Bibliothek?',
       saved: 'Gespeichert: innerhalb einer Stunde in der Bibliothek',
       close: 'Schließen',
+      saveFeed: 'In die Bibliothek speichern',
+      feedQueued: 'Wird in die Bibliothek gespeichert',
+      feedSaved: 'In der Bibliothek gespeichert',
     },
     pl: {
       opening: 'Otwieranie w {provider}',
@@ -91,6 +99,9 @@
       choose: 'Które zapisać w bibliotece?',
       saved: 'Zapisano: w bibliotece w ciągu godziny',
       close: 'Zamknij',
+      saveFeed: 'Zapisz w bibliotece',
+      feedQueued: 'Zapisywanie w bibliotece',
+      feedSaved: 'Zapisano w bibliotece',
     },
   };
   const lang = (document.documentElement.lang || navigator.language || 'en').slice(0, 2);
@@ -102,6 +113,8 @@
   let settings = { Providers: {}, Tvs: [] };
   const placeholders = new Map();
   const checked = new Set();
+  // A detail page's item: its feed saving state (null: no feed video), asked once per item.
+  const feedStates = new Map();
 
   const store = (area, key, value) => {
     try {
@@ -308,16 +321,71 @@
       }
     }
     labelDetails();
+    labelFeed();
   }
 
   const detailId = () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('id');
+
+  // --- A feed's video: save it into the library ---------------------------------------------------
+
+  async function feedState(id) {
+    if (!settings.FeedSaving || !id || placeholders.has(id)) return null;
+    if (!feedStates.has(id)) {
+      feedStates.set(id, null);
+      try {
+        const response = await bridge('Feeds/State', { item: id });
+        feedStates.set(id, response.ok ? await response.json() : null);
+      } catch (_) {
+        feedStates.delete(id);
+      }
+    }
+    return feedStates.get(id);
+  }
+
+  async function labelFeed() {
+    const id = detailId();
+    const state = await feedState(id);
+    const buttons = document.querySelector('.detailPagePrimaryContainer .mainDetailButtons, .mainDetailButtons');
+    if (!state || id !== detailId() || !buttons) return;
+    let label = buttons.parentNode.querySelector('.streamhub-feed');
+    if (!label) {
+      label = document.createElement('div');
+      label.className = 'streamhub-source streamhub-feed';
+      buttons.after(label);
+    }
+    label.replaceChildren();
+    if (state.Saved || state.Queued) {
+      label.textContent = t(state.Saved ? 'feedSaved' : 'feedQueued');
+      return;
+    }
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'streamhub-save';
+    save.textContent = t('saveFeed');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const response = await bridge('Feeds/Save', { item: id });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        feedStates.set(id, { Saved: response.status === 200, Queued: response.status === 202 });
+        toast(t(response.status === 200 ? 'feedSaved' : 'saved'));
+      } catch (error) {
+        save.disabled = false;
+        toast(String(error.message || error));
+      }
+      labelFeed();
+    });
+    label.append(save);
+  }
 
   function scan() {
     const ids = [...document.querySelectorAll('.card[data-id], [data-id][data-type]')].map(
       (el) => el.getAttribute('data-id'),
     );
-    if (window.location.hash.includes('details')) ids.push(detailId());
+    const details = window.location.hash.includes('details');
+    if (details) ids.push(detailId());
     check(ids);
+    if (details) labelFeed();
   }
 
   // Under a placeholder's play button: where it streams, and the data's source.

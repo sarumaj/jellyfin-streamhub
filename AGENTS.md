@@ -17,7 +17,8 @@ sidecar for the TVs.
   - `Mediathek/`: MediathekViewWeb's search, the subtitles' conversion (TTML to SubRip), the
     downloads (a background service with its queue in the plugin's data folder).
   - `Feeds/`: the feeds' format, the sync of a feed's folder (`FeedSync`, no Jellyfin types:
-    tested with a stand-in), the scheduled task that also makes the feeds' libraries.
+    tested with a stand-in), the scheduled task that also makes the feeds' libraries, and where a
+    saved feed video goes (`FeedSaves`); the download is the Mediathek's queue.
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
 - `build/meta.json`: the plugin's metadata in its zip and the manifest; `scripts/`: the release's
