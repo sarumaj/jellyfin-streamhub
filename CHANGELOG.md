@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-04
+
+### Added
+
+- **feeds:** libraries of videos that play as they are, from a feed
+
 ## 0.2.0 - 2026-12-04
 
 ### Added
