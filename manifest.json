@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.3.0.0",
+        "changelog": "\n### Added\n\n- **feeds:** libraries of videos that play as they are, from a feed",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.3.0/jellyfin-streamhub_0.3.0.zip",
+        "checksum": "5fd072ba053c286836809c5b100691b8",
+        "timestamp": "2026-12-04T21:04:13Z"
+      },
+      {
         "version": "0.2.0.0",
         "changelog": "\n### Added\n\n- **catalog:** the sync's status, its last runs and Sync now on the settings page",
         "targetAbi": "12.4.0.0",
