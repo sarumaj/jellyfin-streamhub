@@ -9,10 +9,35 @@
   <div id="StreamHubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
     <div data-role="content">
       <div class="content-primary">
+        <h2>StreamHub</h2>
+        <p>A catalog of what your streaming services offer: playing a title opens it in the provider's app
+          or site (or on a TV). Availability data: JustWatch, through TMDB.</p>
+
+        <section id="StreamHubStatus" aria-labelledby="StreamHubStatusTitle">
+          <h3 id="StreamHubStatusTitle">Status</h3>
+          <p id="StreamHubState" aria-live="polite"></p>
+          <progress id="StreamHubProgress" max="100" style="width: 100%; display: none"></progress>
+          <p id="StreamHubCatalog" class="fieldDescription"></p>
+          <button is="emby-button" type="button" id="StreamHubSync" class="raised block"><span>Sync now</span></button>
+          <div class="fieldDescription">The sync also runs daily at 4:30; its schedule is in the dashboard's
+            Scheduled Tasks (StreamHub).</div>
+          <h4>Last runs</h4>
+          <div style="overflow-x: auto">
+            <table id="StreamHubRuns" style="width: 100%; border-collapse: collapse; text-align: left">
+              <thead>
+                <tr>
+                  <th scope="col">Started</th><th scope="col">Took</th><th scope="col">Outcome</th>
+                  <th scope="col">Titles</th><th scope="col">Written</th><th scope="col">Ending</th>
+                  <th scope="col">Removed</th><th scope="col">Marked</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="StreamHubNoRuns" class="fieldDescription">No run yet.</p>
+        </section>
+
         <form id="StreamHubConfigForm">
-          <h2>StreamHub</h2>
-          <p>A catalog of what your streaming services offer: playing a title opens it in the provider's app
-            or site (or on a TV). Availability data: JustWatch, through TMDB.</p>
 
           <h3>Catalog</h3>
           <div class="inputContainer">
@@ -96,6 +121,79 @@
             Dashboard.hideLoadingMsg();
           });
         });
+        // The sync's status: every 2 s while it runs, every 30 s otherwise, while the page shows.
+        // Text only (textContent): the notes and errors come from TMDB's data.
+        const statusUrl = function (path) { return ApiClient.getUrl('StreamHub/Catalog/' + path); };
+        let timer = null;
+        const cell = function (row, text) {
+          const td = document.createElement('td');
+          td.textContent = text;
+          td.style.padding = '0.25em 0.75em 0.25em 0';
+          row.appendChild(td);
+          return td;
+        };
+        const took = function (run) {
+          const seconds = Math.max(0, Math.round((new Date(run.FinishedUtc) - new Date(run.StartedUtc)) / 1000));
+          return seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
+        };
+        const render = function (status) {
+          const running = status.State !== 'Idle';
+          const last = status.Runs[0];
+          let text = running
+            ? (status.State === 'Cancelling' ? 'Stopping the sync…' : 'Syncing… ' + Math.round(status.Progress || 0) + ' %')
+            : (last ? 'Last sync ' + new Date(last.StartedUtc).toLocaleString() + ': ' + last.Outcome + '.' : 'Not synced yet.');
+          if (!status.HasKey) {
+            text += ' No TMDB API key below: the sync does nothing.';
+          }
+          page.querySelector('#StreamHubState').textContent = text;
+          const bar = page.querySelector('#StreamHubProgress');
+          bar.style.display = running ? '' : 'none';
+          bar.value = status.Progress || 0;
+          page.querySelector('#StreamHubSync').disabled = running;
+          page.querySelector('#StreamHubCatalog').textContent = status.Titles + ' titles in the catalog'
+            + (status.Ending ? ', ' + status.Ending + ' of them ending' : '') + '. '
+            + status.Providers.map(function (p) { return p.Name + ': ' + p.Count; }).join(', ');
+          const body = page.querySelector('#StreamHubRuns tbody');
+          body.replaceChildren();
+          status.Runs.forEach(function (run) {
+            const row = document.createElement('tr');
+            cell(row, new Date(run.StartedUtc).toLocaleString());
+            cell(row, took(run));
+            const outcome = cell(row, run.Outcome);
+            if (run.Outcome === 'failed') {
+              outcome.style.color = '#ff8a80';
+            }
+            [run.Titles, run.Written, run.Ended, run.Removed, run.Updated].forEach(function (n) { cell(row, String(n)); });
+            body.appendChild(row);
+            const notes = (run.Error ? [run.Error] : []).concat(run.Notes || []);
+            if (notes.length) {
+              const detail = document.createElement('tr');
+              const td = cell(detail, notes.join('\n'));
+              td.colSpan = 8;
+              td.className = 'fieldDescription';
+              td.style.whiteSpace = 'pre-line';
+              body.appendChild(detail);
+            }
+          });
+          page.querySelector('#StreamHubNoRuns').style.display = status.Runs.length ? 'none' : '';
+          return running;
+        };
+        const refresh = function () {
+          clearTimeout(timer);
+          ApiClient.getJSON(statusUrl('Status')).then(function (status) {
+            timer = setTimeout(refresh, render(status) ? 2000 : 30000);
+          }, function () {
+            page.querySelector('#StreamHubState').textContent = 'The status could not be read.';
+            timer = setTimeout(refresh, 30000);
+          });
+        };
+        page.addEventListener('pageshow', refresh);
+        page.addEventListener('pagehide', function () { clearTimeout(timer); });
+        page.querySelector('#StreamHubSync').addEventListener('click', function () {
+          page.querySelector('#StreamHubSync').disabled = true;
+          ApiClient.ajax({ type: 'POST', url: statusUrl('Sync') }).then(function () { setTimeout(refresh, 500); }, refresh);
+        });
+
         page.querySelector('#StreamHubConfigForm').addEventListener('submit', function (event) {
           event.preventDefault();
           const error = page.querySelector('#StreamHubError');
