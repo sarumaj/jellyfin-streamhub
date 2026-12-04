@@ -5,8 +5,8 @@ offer: a catalog of their titles, with posters, descriptions and your watched ma
 own library. A catalog title has no video: **Play** opens it in the provider's own app or site,
 or on your TV, and back in Jellyfin you are asked whether you watched it.
 
-**Status:** in development: the plugin, its settings, the web script, the catalog, *Play on TV*
-and saving from the German Mediathek work; releases follow ([Roadmap](#roadmap)).
+**Status:** the plugin, its settings, the web script, the catalog, *Play on TV* and saving
+from the German Mediathek work; releases come from the release bot ([Releases](#releases)).
 
 ## What it does
 
@@ -43,8 +43,7 @@ own players play them. StreamHub never touches a stream.
 Requires Jellyfin 12.4 or later.
 
 1. In Jellyfin's dashboard, *Plugins*, *Repositories*, add the repository
-   `https://git.ciepiela.org/dawid/jellyfin-streamhub/raw/branch/main/manifest.json` (from the
-   first release on).
+   `https://git.ciepiela.org/dawid/jellyfin-streamhub/raw/branch/main/manifest.json`.
 2. Install *StreamHub* from the catalog and restart Jellyfin.
 3. In *Plugins*, *StreamHub*: your TMDB API key (themoviedb.org, *Settings*, *API*, free for
    personal use), your region, and the providers you subscribe to.
@@ -68,14 +67,16 @@ A provider names its TMDB ids, the kinds of offer that count (subscription, free
 title pages (`{id}`: its own id, which Wikidata's property gives) and its search (`{title}`),
 and its TV apps.
 
-## Roadmap
+## Releases
 
-1. The plugin, its settings, the web script (handoff, watched).
-2. The catalog sync as a scheduled task: TMDB, Wikidata, placeholders, ended titles.
-3. tv-bridge (Android TV's remote protocol, Apple TV's Companion protocol) as a container of
-   this repository, and *Play on TV*.
-4. Saving from the Mediathek (MediathekViewWeb) into the library.
-5. Releases with a plugin repository manifest.
+The release bot tags a version (`vX.Y.Z`) from the Conventional Commits since the last one and
+writes its section of [CHANGELOG.md](CHANGELOG.md) (Commitizen, `.cz.toml`). The tag's workflow
+(`.forgejo/workflows/release.yml`) tests and builds the plugin with that version, publishes
+`jellyfin-streamhub_X.Y.Z.zip` (the assembly and its `meta.json`) as the release's file, adds the
+version with the zip's MD5 to `manifest.json` on main, and pushes tv-bridge's image
+(`git.ciepiela.org/dawid/streamhub-tv-bridge:X.Y.Z` and `:latest`; it needs the repository's
+secret `PACKAGES_TOKEN`, a token that may write packages). Jellyfin's plugin catalog offers a
+new version from the manifest.
 
 ## Data and responsibility
 

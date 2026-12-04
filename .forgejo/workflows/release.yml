@@ -1,0 +1,107 @@
+# A release, from a tag the release bot pushes (vX.Y.Z, from the Conventional Commits since the
+# last one) or by hand: the plugin's zip as the release's file, its version in manifest.json on
+# main (the plugin repository Jellyfin installs from), and tv-bridge's image in the registry.
+name: Release
+"on":
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to release (vX.Y.Z)
+        type: string
+        required: true
+
+jobs:
+  release:
+    runs-on: docker
+    container: mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check the tag
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::$TAG is not a release tag (vX.Y.Z)"; exit 1 ;;
+          esac
+
+      - name: Check out the tag
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --tags origin
+          git checkout -q "refs/tags/$TAG"
+
+      - name: Tools
+        run: apt-get update -qq && apt-get install -y -qq python3 zip >/dev/null
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Package
+        id: package
+        run: |
+          md5=$(scripts/package.sh | tail -n 1)
+          echo "md5=$md5" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Publish the release
+        env:
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: scripts/publish.sh
+
+      # The manifest on main, which Jellyfin's plugin catalog reads (README, Install).
+      - name: Add the version to the manifest
+        env:
+          MD5: ${{ steps.package.outputs.md5 }}
+        run: |
+          version=${TAG#v}
+          url="${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/jellyfin-streamhub_$version.zip"
+          notes=$(awk -v v="$version" '/^## / { if (found) exit; h = $2; sub(/^v/, "", h); if (h == v) { found = 1; next } } found' CHANGELOG.md || true)
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q origin main
+          git checkout -q -B main FETCH_HEAD
+          scripts/manifest.py manifest.json "$version" "$url" "$MD5" "$notes"
+          git -c user.name="Release workflow" -c user.email="release-workflow@noreply.invalid" commit -q -am "chore(release): $TAG in the plugin manifest"
+          git -c http.extraHeader="Authorization: Basic $auth" push -q origin main
+
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out the tag
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q "refs/tags/$TAG"
+
+      - name: Sign in to the registry
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        run: printf '%s' "$PACKAGES_TOKEN" | docker login "${GITHUB_SERVER_URL#https://}" -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+
+      - name: Build and push tv-bridge
+        shell: bash
+        run: |
+          image="${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY_OWNER,,}/streamhub-tv-bridge"
+          version=${TAG#v}
+          docker build --pull --no-cache \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
+            -t "$image:$version" -t "$image:latest" tv-bridge
+          docker run --rm --entrypoint python "$image:$version" -c "import pyatv, androidtvremote2"
+          docker push "$image:$version"
+          docker push "$image:latest"
+
+      - name: Sign out
+        if: always()
+        run: docker logout "${GITHUB_SERVER_URL#https://}" || true

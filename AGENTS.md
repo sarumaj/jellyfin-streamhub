@@ -18,6 +18,9 @@ sidecar for the TVs.
     downloads (a background service with its queue in the plugin's data folder).
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
+- `build/meta.json`: the plugin's metadata in its zip and the manifest; `scripts/`: the release's
+  packaging (`package.sh`), publishing (`publish.sh`) and manifest (`manifest.py`); `manifest.json`:
+  the plugin repository Jellyfin reads, written by the release workflow only.
 - `tv-bridge/`: the sidecar for *Play on TV* (Python: `tv_bridge.py`, its image, its packages
   pinned with hashes in `requirements.txt`, unittest tests). It only talks to the TVs; the plugin
   (`Api/TvController.cs`) checks the session and decides what opens.

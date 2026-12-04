@@ -18,7 +18,7 @@ to be reachable by Jellyfin only.
 ```yaml
 services:
   tv-bridge:
-    image: git.ciepiela.org/dawid/jellyfin-streamhub/tv-bridge:latest
+    image: git.ciepiela.org/dawid/streamhub-tv-bridge:latest
     environment:
       TV_BRIDGE_TOKEN: a-long-random-shared-key
     volumes:

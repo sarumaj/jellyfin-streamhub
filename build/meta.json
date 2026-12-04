@@ -1,0 +1,14 @@
+{
+  "category": "General",
+  "changelog": "",
+  "description": "A catalog of your streaming services in Jellyfin: play hands a title to the provider's app or your TV.",
+  "guid": "6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41",
+  "name": "StreamHub",
+  "overview": "Streaming catalog, handoff to the providers' apps, Play on TV, Mediathek",
+  "owner": "dawid",
+  "targetAbi": "12.4.0.0",
+  "status": "Active",
+  "autoUpdate": true,
+  "assemblies": ["Jellyfin.Plugin.StreamHub.dll"],
+  "imagePath": ""
+}
