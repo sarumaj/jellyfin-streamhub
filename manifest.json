@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.2.0.0",
+        "changelog": "\n### Added\n\n- **catalog:** the sync's status, its last runs and Sync now on the settings page",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.2.0/jellyfin-streamhub_0.2.0.zip",
+        "checksum": "b595aa80a6bb330df6ba146888ad6595",
+        "timestamp": "2026-12-04T15:22:03Z"
+      },
+      {
         "version": "0.1.0.0",
         "changelog": "\n### Added\n\n- **release:** releases with a plugin manifest and tv-bridge's image\n- **mediathek:** save ARD and ZDF videos into the library\n- **tv:** Play on TV through tv-bridge, a sidecar of this repository\n- **catalog:** the streaming catalog as a scheduled task\n- the plugin, its settings, and the web script's handoff",
         "targetAbi": "12.4.0.0",
