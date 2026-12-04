@@ -51,6 +51,15 @@ Requires Jellyfin 12.4 or later.
 The script reaches the web client without any other plugin and without changing Jellyfin's
 files: the plugin adds it to the page as Jellyfin serves it.
 
+## Status and syncing now
+
+The settings page opens with the sync's **Status**: whether it runs (with its progress), how many
+titles the catalog holds per provider and how many are ending, the last 20 runs (when, how long,
+how they ended, what they wrote, ended, removed and marked, with their notes and errors), and
+**Sync now**, which starts the sync at once unless it runs already. The same is in the API for
+administrators: `GET /StreamHub/Catalog/Status` and `POST /StreamHub/Catalog/Sync`. The runs are
+kept in `catalog-runs.json` in the plugin's data folder; an error is kept without the TMDB key.
+
 ## Settings
 
 | Setting              | What                                                                                  |

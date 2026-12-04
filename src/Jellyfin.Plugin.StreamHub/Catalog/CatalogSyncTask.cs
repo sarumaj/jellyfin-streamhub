@@ -65,12 +65,46 @@ public partial class CatalogSyncTask : IScheduledTask
         ArgumentNullException.ThrowIfNull(progress);
         var plugin = Plugin.Instance ?? throw new InvalidOperationException("StreamHub is not loaded");
         var config = plugin.Configuration;
-        if (config.TmdbApiKey.Length == 0)
+        var run = new CatalogRun { StartedUtc = DateTime.UtcNow };
+        try
         {
-            LogNoKey();
-            return;
-        }
+            if (config.TmdbApiKey.Length == 0)
+            {
+                LogNoKey();
+                run.Outcome = "skipped";
+                run.Error = "No TMDB API key in the settings.";
+                return;
+            }
 
+            var report = await SyncAsync(config, progress, cancellationToken).ConfigureAwait(false);
+            run.Outcome = "succeeded";
+            run.Titles = report.Titles;
+            run.Written = report.Written;
+            run.Ended = report.Ended;
+            run.Removed = report.Removed;
+            run.Updated = report.Updated;
+            run.Notes = report.Messages;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            run.Outcome = "cancelled";
+            throw;
+        }
+        catch (Exception e)
+        {
+            run.Outcome = "failed";
+            run.Error = CatalogRuns.Redact(e.Message, config.TmdbApiKey);
+            throw;
+        }
+        finally
+        {
+            run.FinishedUtc = DateTime.UtcNow;
+            CatalogRuns.Record(CatalogRuns.HistoryPath(), run);
+        }
+    }
+
+    private async Task<CatalogReport> SyncAsync(PluginConfiguration config, IProgress<double> progress, CancellationToken cancellationToken)
+    {
         var root = Root(config);
         var statePath = CatalogStateStore.StatePath();
         var state = CatalogStateStore.Load(statePath);
@@ -96,6 +130,7 @@ public partial class CatalogSyncTask : IScheduledTask
 
         LogReport(report.Titles, report.Written, report.Ended, config.GraceDays, report.Removed, report.Updated);
         progress.Report(100);
+        return report;
     }
 
     /// <inheritdoc />
