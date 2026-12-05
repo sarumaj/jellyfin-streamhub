@@ -6,6 +6,13 @@ section.
 
 ## Unreleased
 
+## 0.5.2 - 2026-12-05
+
+### Fixed
+
+- **release:** check HTTP status before parsing existing release JSON
+- **tv-bridge:** add missing six==1.17.0 requirement
+
 ## 0.5.1 - 2026-12-05
 
 ### Fixed
