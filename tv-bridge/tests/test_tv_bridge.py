@@ -4,6 +4,8 @@ what it answers for a TV that opens, is not paired or does not answer, and the s
 The TVs' own protocols need a real TV: tv-bridge pair and launch."""
 
 import base64
+import binascii
+import hashlib
 import json
 import sys
 import tempfile
@@ -13,6 +15,23 @@ from typing import Any
 
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
+from androidtvremote2 import AndroidTVRemote
+from androidtvremote2.polo_pb2 import OuterMessage
+from androidtvremote2.remotemessage_pb2 import RemoteDirection, RemoteKeyCode, RemoteMessage
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from pyatv.auth.hap_pairing import parse_credentials
+from pyatv.auth.hap_srp import SRPAuthHandler, hkdf_expand
+from pyatv.auth.hap_tlv8 import TlvValue, read_tlv, write_tlv
+from pyatv.protocols.companion.auth import (
+    PAIRING_DATA_KEY,
+    CompanionPairSetupProcedure,
+    CompanionPairVerifyProcedure,
+)
+from pyatv.support import chacha20
+from srptools import SRPContext, SRPServerSession, constants
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tv_bridge as tb  # noqa: E402  # pylint: disable=wrong-import-position
@@ -108,10 +127,6 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(tb.Settings.load(path).tvs["a"].port, 49153)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DiscoveryAndPeerTest(unittest.IsolatedAsyncioTestCase):
     """Where the TVs are (found, from the peer, or as configured) and what a peer copies."""
 
@@ -186,3 +201,118 @@ class DiscoveryAndPeerTest(unittest.IsolatedAsyncioTestCase):
         request = make_mocked_request("GET", "/metrics", headers={"Authorization": "Basic " + base64.b64encode(b"prometheus:" + TOKEN.encode()).decode()}, app=app)
         answer = await (await app.router.resolve(request)).handler(request)
         self.assertIn("tv_bridge_paired", answer.text or "")
+
+
+class ProtocolCompatibilityTest(unittest.IsolatedAsyncioTestCase):
+    """Exercises pyatv and androidtvremote2 crypto/protocol routines without a TV on the network,
+    catching dependency incompatibilities (such as srptools 2.x breaking pyatv's HAP SRP pairing
+    or protobuf/cryptography breaking androidtvremote2)."""
+
+    async def test_apple_companion_pairing_and_verification(self) -> None:
+        pin = "0593"
+        atv_id = b"apple-tv-test-id"
+        atv_signing_key = Ed25519PrivateKey.generate()
+        atv_ltpk = atv_signing_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+        ctx = SRPContext("Pair-Setup", pin, prime=constants.PRIME_3072, generator=constants.PRIME_3072_GEN, hash_func=hashlib.sha512)
+        _, verifier, salt_hex = ctx.get_user_data_triplet()
+        server_srp = SRPServerSession(ctx, verifier)
+        server_pub = binascii.unhexlify(server_srp.public)
+        server_salt = binascii.unhexlify(salt_hex)
+
+        class FakePairSetupProtocol:
+            async def start(self) -> None:
+                pass
+
+            async def exchange_auth(self, _frame_type: Any, data: dict[str, Any]) -> dict[str, bytes]:
+                tlv = read_tlv(data[PAIRING_DATA_KEY])
+                seq = tlv[TlvValue.SeqNo]
+                if seq == b"\x01":
+                    return {PAIRING_DATA_KEY: write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.Salt: server_salt, TlvValue.PublicKey: server_pub})}
+                if seq == b"\x03":
+                    server_srp.process(binascii.hexlify(tlv[TlvValue.PublicKey]).decode(), salt_hex)
+                    if not server_srp.verify_proof(binascii.hexlify(tlv[TlvValue.Proof])):
+                        raise AssertionError("client SRP proof rejected")
+                    return {PAIRING_DATA_KEY: write_tlv({TlvValue.SeqNo: b"\x04", TlvValue.Proof: binascii.unhexlify(server_srp.key_proof_hash)})}
+                if seq == b"\x05":
+                    shared = binascii.unhexlify(server_srp.key)
+                    session_key = hkdf_expand("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", shared)
+                    cipher = chacha20.Chacha20Cipher8byteNonce(session_key, session_key)
+                    decrypted = read_tlv(cipher.decrypt(tlv[TlvValue.EncryptedData], nonce=b"PS-Msg05"))
+                    if TlvValue.Identifier not in decrypted or TlvValue.PublicKey not in decrypted:
+                        raise AssertionError("missing client pairing fields in PS-Msg05")
+                    atv_x = hkdf_expand("Pair-Setup-Accessory-Sign-Salt", "Pair-Setup-Accessory-Sign-Info", shared)
+                    sig = atv_signing_key.sign(atv_x + atv_id + atv_ltpk)
+                    resp_tlv = write_tlv({TlvValue.Identifier: atv_id, TlvValue.PublicKey: atv_ltpk, TlvValue.Signature: sig})
+                    return {PAIRING_DATA_KEY: write_tlv({TlvValue.SeqNo: b"\x06", TlvValue.EncryptedData: cipher.encrypt(resp_tlv, nonce=b"PS-Msg06")})}
+                raise AssertionError(f"unexpected pair-setup sequence {seq!r}")
+
+        setup = CompanionPairSetupProcedure(FakePairSetupProtocol(), SRPAuthHandler())
+        await setup.start_pairing()
+        credentials = await setup.finish_pairing("", pin, "tv-bridge")  # type: ignore[arg-type]
+        parsed = parse_credentials(str(credentials))
+        self.assertEqual(parsed.atv_id, atv_id)
+        self.assertEqual(parsed.ltpk, atv_ltpk)
+
+        class FakePairVerifyProtocol:
+            def __init__(self) -> None:
+                self.session_key = b""
+
+            async def exchange_auth(self, _frame_type: Any, data: dict[str, Any]) -> dict[str, bytes]:
+                tlv = read_tlv(data[PAIRING_DATA_KEY])
+                seq = tlv[TlvValue.SeqNo]
+                if seq == b"\x01":
+                    client_ephem = tlv[TlvValue.PublicKey]
+                    srv_priv = X25519PrivateKey.generate()
+                    srv_pub = srv_priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+                    shared = srv_priv.exchange(X25519PublicKey.from_public_bytes(client_ephem))
+                    self.session_key = hkdf_expand("Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info", shared)
+                    sig = atv_signing_key.sign(srv_pub + atv_id + client_ephem)
+                    cipher = chacha20.Chacha20Cipher8byteNonce(self.session_key, self.session_key)
+                    enc = cipher.encrypt(write_tlv({TlvValue.Identifier: atv_id, TlvValue.Signature: sig}), nonce=b"PV-Msg02")
+                    return {PAIRING_DATA_KEY: write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.PublicKey: srv_pub, TlvValue.EncryptedData: enc})}
+                if seq == b"\x03":
+                    cipher = chacha20.Chacha20Cipher8byteNonce(self.session_key, self.session_key)
+                    decrypted = read_tlv(cipher.decrypt(tlv[TlvValue.EncryptedData], nonce=b"PV-Msg03"))
+                    if decrypted[TlvValue.Identifier] != parsed.client_id:
+                        raise AssertionError("client identifier mismatch in PV-Msg03")
+                    return {PAIRING_DATA_KEY: write_tlv({TlvValue.SeqNo: b"\x04"})}
+                raise AssertionError(f"unexpected pair-verify sequence {seq!r}")
+
+        verifier = CompanionPairVerifyProcedure(FakePairVerifyProtocol(), SRPAuthHandler(), parsed)
+        self.assertTrue(await verifier.verify_credentials())
+        out_key, in_key = verifier.encryption_keys("Companion-SRTP-Salt", "Companion-SRTP-Read", "Companion-SRTP-Write")
+        self.assertEqual((len(out_key), len(in_key)), (32, 32))
+
+    async def test_android_remote_cert_and_protobuf_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "android-cert.pem"
+            key = Path(tmp) / "android-key.pem"
+            remote = AndroidTVRemote("Homelab", str(cert), str(key), "192.0.2.10")
+            await remote.async_generate_cert_if_missing()
+            self.assertTrue(cert.exists() and key.exists())
+            self.assertTrue(x509.load_pem_x509_certificate(cert.read_bytes()).subject)
+
+        wake = RemoteMessage()
+        wake.remote_key_inject.key_code = RemoteKeyCode.KEYCODE_WAKEUP
+        wake.remote_key_inject.direction = RemoteDirection.SHORT
+        decoded_wake = RemoteMessage()
+        decoded_wake.ParseFromString(wake.SerializeToString())
+        self.assertEqual(decoded_wake.remote_key_inject.key_code, RemoteKeyCode.KEYCODE_WAKEUP)
+
+        launch = RemoteMessage()
+        launch.remote_app_link_launch_request.app_link = "https://example.org/title/1"
+        decoded_launch = RemoteMessage()
+        decoded_launch.ParseFromString(launch.SerializeToString())
+        self.assertEqual(decoded_launch.remote_app_link_launch_request.app_link, "https://example.org/title/1")
+
+        pair_msg = OuterMessage()
+        pair_msg.protocol_version = 2
+        pair_msg.status = OuterMessage.Status.STATUS_OK
+        decoded_pair = OuterMessage()
+        decoded_pair.ParseFromString(pair_msg.SerializeToString())
+        self.assertEqual(decoded_pair.status, OuterMessage.Status.STATUS_OK)
+
+
+if __name__ == "__main__":
+    unittest.main()
