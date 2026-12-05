@@ -529,11 +529,14 @@ async def keep_up(settings: Settings, token: str) -> None:
 
 def authorized(request: web.Request, token: str) -> bool:
     """Whether the request carries the shared key (compared in constant time): in X-TV-Bridge-Token,
-    or as a bearer token (Prometheus sends no other header)."""
+    or as HTTP Basic's password, any user name (as Prometheus scrapes /metrics)."""
     given = request.headers.get("X-TV-Bridge-Token", "")
-    bearer = request.headers.get("Authorization", "")
-    if not given and bearer.startswith("Bearer "):
-        given = bearer.removeprefix("Bearer ")
+    basic = request.headers.get("Authorization", "")
+    if not given and basic.startswith("Basic "):
+        try:
+            given = base64.b64decode(basic.removeprefix("Basic ")).decode().partition(":")[2]
+        except ValueError:
+            given = ""
     return bool(token) and hmac.compare_digest(given.encode(), token.encode())
 
 

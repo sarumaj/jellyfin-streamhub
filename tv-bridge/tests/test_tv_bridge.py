@@ -3,6 +3,7 @@
 what it answers for a TV that opens, is not paired or does not answer, and the settings' checks.
 The TVs' own protocols need a real TV: tv-bridge pair and launch."""
 
+import base64
 import json
 import sys
 import tempfile
@@ -182,6 +183,6 @@ class DiscoveryAndPeerTest(unittest.IsolatedAsyncioTestCase):
             match = await app.router.resolve(request)
             with self.assertRaises(web.HTTPUnauthorized):
                 await match.handler(request)
-        request = make_mocked_request("GET", "/metrics", headers={"Authorization": "Bearer " + TOKEN}, app=app)
+        request = make_mocked_request("GET", "/metrics", headers={"Authorization": "Basic " + base64.b64encode(b"prometheus:" + TOKEN.encode()).decode()}, app=app)
         answer = await (await app.router.resolve(request)).handler(request)
         self.assertIn("tv_bridge_paired", answer.text or "")

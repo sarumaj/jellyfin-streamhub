@@ -81,7 +81,7 @@ server's as StreamHub's fallback (*A second tv-bridge*), the same key for both.
 opened), `409` the TV is not paired, `504` it does not answer, `502` it refused. `GET /health`.
 With the key also: `GET /state` (the pairings and the addresses found, for the peer), `GET /status`
 (each TV's configured and found address, whether they differ, whether paired), `GET /metrics`
-(the same for Prometheus).
+(the same for Prometheus). The key also as HTTP Basic's password (any user name).
 
 An Apple TV may not answer the scan (unicast mDNS) from another network: tv-bridge then uses its
 Companion port (`port`, default 49153).
