@@ -73,7 +73,7 @@ kept in `catalog-runs.json` in the plugin's data folder; an error is kept withou
 | Popular films/series | how many of each provider's most popular titles the catalog holds                     |
 | Grace days           | how long a title no provider offers any more stays, marked                            |
 | Providers            | in order of preference (presets: Netflix, Disney+, Prime Video, Apple TV, Paramount+) |
-| tv-bridge, TVs       | the sidecar's address, its key and your TVs (name, label, kind), for *Play on TV*     |
+| tv-bridge, TVs       | the sidecar's address (and a second one as its fallback), its key and your TVs        |
 | Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
 | Feeds                | each feed's key, library and source (a file or an http(s) address)                    |
 | Feed saving          | whether a feed's video can be saved, into which folder and library                    |

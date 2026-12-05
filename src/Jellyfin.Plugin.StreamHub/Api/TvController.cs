@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -25,6 +26,9 @@ namespace Jellyfin.Plugin.StreamHub.Api;
 [Authorize]
 public class TvController : CatalogTitleController
 {
+    /// <summary>How long the main tv-bridge may take to answer its health check before the fallback gets the launch.</summary>
+    public static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(2);
+
     private readonly IHttpClientFactory _http;
 
     /// <summary>Initializes a new instance of the <see cref="TvController"/> class.</summary>
@@ -55,6 +59,46 @@ public class TvController : CatalogTitleController
                 ? template.Replace("{id}", Uri.EscapeDataString(id), StringComparison.Ordinal)
                 : string.Empty;
         return (link, app);
+    }
+
+    /// <summary>The tv-bridge a launch goes to: the main one, or the fallback when the main one's
+    /// health check does not answer (a tv-bridge at home while the home is offline). The health check
+    /// alone has a short limit: a launch itself takes as long as the TV needs to wake.</summary>
+    /// <param name="main">The main tv-bridge's address.</param>
+    /// <param name="fallback">The fallback's address, or empty.</param>
+    /// <param name="healthy">Whether a tv-bridge answers its health check (in <see cref="HealthTimeout"/>).</param>
+    /// <param name="cancellationToken">The request's cancellation.</param>
+    /// <returns>The address to send the launch to.</returns>
+    public static async Task<string> ChooseBridge(
+        string main, string fallback, Func<string, CancellationToken, Task<bool>> healthy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(healthy);
+        if (fallback.Length == 0 || await healthy(main, cancellationToken).ConfigureAwait(false))
+        {
+            return main;
+        }
+
+        return fallback;
+    }
+
+    private async Task<bool> Healthy(string bridge, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(HealthTimeout);
+        try
+        {
+            using var response = await _http.CreateClient(NamedClient.Default)
+                .GetAsync(new Uri(new Uri(bridge.TrimEnd('/') + "/"), "health"), limit.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>Opens a catalog title on a TV.</summary>
@@ -93,8 +137,9 @@ public class TvController : CatalogTitleController
             return Conflict(string.Create(CultureInfo.InvariantCulture, $"{provider.Name} has no app for {tv.Kind}."));
         }
 
+        var bridge = await ChooseBridge(config.TvBridgeUrl, config.TvBridgeFallbackUrl, Healthy, cancellationToken).ConfigureAwait(false);
         var client = _http.CreateClient(NamedClient.Default);
-        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(config.TvBridgeUrl.TrimEnd('/') + "/"), "launch"))
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(bridge.TrimEnd('/') + "/"), "launch"))
         {
             Content = JsonContent.Create(new { tv = tv.Name, link, app }),
         };
