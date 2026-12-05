@@ -6,6 +6,8 @@ section.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-05
+
 ### Added
 
 - **tv-bridge:** finds the TVs in the home network itself (mDNS), and a second tv-bridge copies
