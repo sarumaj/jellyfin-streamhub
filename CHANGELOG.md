@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+### Added
+
+- **tv-bridge:** finds the TVs in the home network itself (mDNS), and a second tv-bridge copies
+  its pairings and found addresses as StreamHub's fallback; `tv-bridge_X.Y.Z.tar.gz` for a host
+  without Docker
+
 ## 0.4.0 - 2026-12-04
 
 ### Added

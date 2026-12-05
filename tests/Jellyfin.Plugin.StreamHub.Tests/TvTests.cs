@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Api;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using MediaBrowser.Controller.Entities.Movies;
@@ -37,5 +40,23 @@ public class TvTests
         var provider = Netflix();
         provider.TvLinks = false;
         Assert.Equal((string.Empty, "com.netflix.Netflix"), TvController.Target(movie, provider, "apple"));
+    }
+
+    [Fact]
+    public async Task TheFallbackGetsTheLaunchOnlyWhenTheMainBridgeDoesNotAnswer()
+    {
+        var asked = new List<string>();
+        Task<bool> Answers(bool up, string url)
+        {
+            asked.Add(url);
+            return Task.FromResult(up);
+        }
+
+        Assert.Equal("http://pi", await TvController.ChooseBridge("http://pi", "http://local", (u, _) => Answers(true, u), CancellationToken.None));
+        Assert.Equal("http://local", await TvController.ChooseBridge("http://pi", "http://local", (u, _) => Answers(false, u), CancellationToken.None));
+        Assert.Equal(new[] { "http://pi", "http://pi" }, asked);
+        asked.Clear();
+        Assert.Equal("http://pi", await TvController.ChooseBridge("http://pi", string.Empty, (u, _) => Answers(false, u), CancellationToken.None));
+        Assert.Empty(asked);
     }
 }
