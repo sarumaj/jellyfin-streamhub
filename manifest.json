@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.5.2.0",
+        "changelog": "\n### Fixed\n\n- **release:** check HTTP status before parsing existing release JSON\n- **tv-bridge:** add missing six==1.17.0 requirement",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.5.2/jellyfin-streamhub_0.5.2.zip",
+        "checksum": "6e75bbea3f2035867abf7d73257e991c",
+        "timestamp": "2026-12-05T21:33:01Z"
+      },
+      {
         "version": "0.5.1.0",
         "changelog": "\n### Fixed\n\n- **tv-bridge:** fix invalid srptools version",
         "targetAbi": "12.4.0.0",
