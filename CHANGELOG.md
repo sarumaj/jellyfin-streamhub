@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-05
+
+### Fixed
+
+- **tv-bridge:** fix invalid srptools version
+
 ## 0.5.0 - 2026-12-05
 
 ### Added
