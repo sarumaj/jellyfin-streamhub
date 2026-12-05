@@ -9,6 +9,11 @@
       "description": "Jellyfin's packages move together, and only with the server version the plugin targets",
       "matchPackageNames": ["Jellyfin.*"],
       "groupName": "Jellyfin"
+    },
+    {
+      "description": "pyatv 0.18.0 is incompatible with srptools 2.x",
+      "matchPackageNames": ["srptools"],
+      "allowedVersions": "<2.0.0"
     }
   ]
 }
