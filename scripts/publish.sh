@@ -14,13 +14,24 @@ if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
 fi
 auth="Authorization: token $TOKEN"
 body=$(python3 -c 'import json, sys; print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.argv[2]}))' "$TAG" "$notes")
-id=$(curl -fsS -H "$auth" "$API/releases/tags/$TAG" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' || true)
-if [ -z "$id" ]; then
-  id=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases" |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-else
-  curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases/$id" >/dev/null
-fi
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+code=$(curl -sS -H "$auth" -o "$tmp" -w '%{http_code}' "$API/releases/tags/$TAG")
+case "$code" in
+  200)
+    id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' < "$tmp")
+    curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases/$id" >/dev/null
+    ;;
+  404)
+    created=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases")
+    id=$(printf '%s' "$created" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+    ;;
+  *)
+    echo "GET $API/releases/tags/$TAG returned HTTP $code" >&2
+    cat "$tmp" >&2
+    exit 1
+    ;;
+esac
 assets=$(curl -fsS -H "$auth" "$API/releases/$id/assets")
 for file in dist/*; do
   name=$(basename "$file")
