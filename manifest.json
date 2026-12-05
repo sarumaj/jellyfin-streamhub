@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.5.0.0",
+        "changelog": "\n### Added\n\n- **tv-bridge:** finds the TVs in the home network itself (mDNS), and a second tv-bridge copies\n  its pairings and found addresses as StreamHub's fallback; `tv-bridge_X.Y.Z.tar.gz` for a host\n  without Docker",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.5.0/jellyfin-streamhub_0.5.0.zip",
+        "checksum": "a6a8bb21d96e4fabc1ee72fa8f550187",
+        "timestamp": "2026-12-05T19:23:00Z"
+      },
+      {
         "version": "0.4.0.0",
         "changelog": "\n### Added\n\n- **feeds:** save a feed's video into the library",
         "targetAbi": "12.4.0.0",
