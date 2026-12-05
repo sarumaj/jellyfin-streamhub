@@ -59,6 +59,8 @@ jobs:
       - name: Packages
         run: |
           pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r tv-bridge/requirements.txt
+          pip check
+          python -c "import pyatv, androidtvremote2"
 
       - name: Tests
         run: python -m unittest discover -s tv-bridge/tests -v
