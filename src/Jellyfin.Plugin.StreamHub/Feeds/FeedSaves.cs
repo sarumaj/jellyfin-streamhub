@@ -55,9 +55,7 @@ public static class FeedSaves
             }
 
             if (!Uri.TryCreate(File.ReadAllText(full).Trim(), UriKind.Absolute, out var video)
-                || (video.Scheme != Uri.UriSchemeHttps && video.Scheme != Uri.UriSchemeHttp)
-                || video.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
-                || video.AbsolutePath.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase))
+                || (video.Scheme != Uri.UriSchemeHttps && video.Scheme != Uri.UriSchemeHttp))
             {
                 return null;
             }

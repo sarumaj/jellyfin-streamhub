@@ -83,20 +83,34 @@ public sealed class FeedSaveTests : IDisposable
         File.WriteAllText(outside, "https://cdn.example.org/x.mp4\n");
         var local = Path.Combine(folder, "Local.strm");
         File.WriteAllText(local, "file:///etc/passwd\n");
-        var hls = Path.Combine(folder, "Stream.strm");
-        File.WriteAllText(hls, "https://cdn.example.org/stream/master.m3u8?token=1\n");
-        var dash = Path.Combine(folder, "Dash.strm");
-        File.WriteAllText(dash, "https://cdn.example.org/stream/manifest.mpd\n");
 
         Assert.Null(FeedSaves.Of(_config, outside));
         Assert.Null(FeedSaves.Of(_config, local));
-        Assert.Null(FeedSaves.Of(_config, hls));
-        Assert.Null(FeedSaves.Of(_config, dash));
         Assert.Null(FeedSaves.Of(_config, Path.Combine(folder, "Song One.nfo")));
         Assert.Null(FeedSaves.Of(_config, Path.Combine(folder, "Missing.strm")));
         Assert.Null(FeedSaves.Of(_config, null));
         // A path climbing out of the feed's folder by .. is no feed video either.
         Assert.Null(FeedSaves.Of(_config, Path.Combine(FeedSyncTask.Root(_config, _config.Feeds[0]), "..", "..", "elsewhere.strm")));
+    }
+
+    [Fact]
+    public async Task HlsAndDashStreamsCanBeSavedToMp4()
+    {
+        var folder = await Folder();
+        var hls = Path.Combine(folder, "Stream.strm");
+        File.WriteAllText(hls, "https://cdn.example.org/stream/master.m3u8?token=1\n");
+        var dash = Path.Combine(folder, "Dash.strm");
+        File.WriteAllText(dash, "https://cdn.example.org/stream/manifest.mpd\n");
+
+        var hlsSave = FeedSaves.Of(_config, hls);
+        var dashSave = FeedSaves.Of(_config, dash);
+
+        Assert.NotNull(hlsSave);
+        Assert.Equal(new Uri("https://cdn.example.org/stream/master.m3u8?token=1"), hlsSave.Video);
+        Assert.EndsWith("Stream.mp4", hlsSave.Target, StringComparison.Ordinal);
+        Assert.NotNull(dashSave);
+        Assert.Equal(new Uri("https://cdn.example.org/stream/manifest.mpd"), dashSave.Video);
+        Assert.EndsWith("Dash.mp4", dashSave.Target, StringComparison.Ordinal);
     }
 
     [Fact]
