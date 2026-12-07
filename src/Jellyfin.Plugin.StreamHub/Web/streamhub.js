@@ -11,6 +11,9 @@
  *   is fetched into the library.
  * - A feed's video, where enabled: "Save to the library" downloads it into the saved videos'
  *   library, where it stays when the feed drops it.
+ * - HLS direct play: jellyfin-web omits "hls" from DirectPlayProfiles, so remote .m3u8 .strm
+ *   streams fail with an undefined URL when server transcoding and remuxing are disabled; adding
+ *   an HLS Video DirectPlayProfile lets htmlVideoPlayer play them directly via hls.js / native HLS.
  *
  * The providers, their links and the TVs come from /StreamHub/Settings. Only Jellyfin's API and
  * the plugin's endpoints are called, with the page's session.
@@ -531,7 +534,75 @@
     row.lastChild.focus();
   }
 
+  // --- HLS direct play --------------------------------------------------------------------------
+
+  const PLAYBACK_INFO = /\/Items\/[^/]+\/PlaybackInfo(?:\?|$)/i;
+
+  function canPlayHls() {
+    if (typeof window.MediaSource !== 'undefined') return true;
+    try {
+      const video = document.createElement('video');
+      return Boolean(video && video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function addHlsDirectPlay(body) {
+    if (typeof body !== 'string' || !body.includes('DirectPlayProfiles')) return body;
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch (_) {
+      return body;
+    }
+    const profiles = data && data.DeviceProfile && data.DeviceProfile.DirectPlayProfiles;
+    if (!Array.isArray(profiles)) return body;
+    if (profiles.some((p) => p && p.Type === 'Video' && /\bhls\b/i.test(p.Container || ''))) {
+      return body;
+    }
+    // Mirror the browser's own MP4 direct-play codecs so we only advertise codecs it can decode.
+    const mp4 = profiles.find((p) => p && p.Type === 'Video' && /\bmp4\b/i.test(p.Container || ''));
+    profiles.push({
+      Container: 'hls,m3u8',
+      Type: 'Video',
+      VideoCodec: (mp4 && mp4.VideoCodec) || 'h264',
+      AudioCodec: (mp4 && mp4.AudioCodec) || 'aac,mp3',
+    });
+    return JSON.stringify(data);
+  }
+
+  function enableHlsDirectPlay() {
+    if (!canPlayHls()) return;
+    if (typeof window.XMLHttpRequest === 'function') {
+      const proto = window.XMLHttpRequest.prototype;
+      const origOpen = proto.open;
+      const origSend = proto.send;
+      proto.open = function open(method, url, ...rest) {
+        this._streamhubPlaybackInfo =
+          String(method || '').toUpperCase() === 'POST' && PLAYBACK_INFO.test(String(url || ''));
+        return origOpen.call(this, method, url, ...rest);
+      };
+      proto.send = function send(body) {
+        return origSend.call(this, this._streamhubPlaybackInfo ? addHlsDirectPlay(body) : body);
+      };
+    }
+    if (typeof window.fetch === 'function') {
+      const origFetch = window.fetch;
+      window.fetch = function wrappedFetch(input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || String(input || '');
+        const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        if (method === 'POST' && PLAYBACK_INFO.test(url) && init && typeof init.body === 'string') {
+          return origFetch.call(this, input, { ...init, body: addHlsDirectPlay(init.body) });
+        }
+        return origFetch.call(this, input, init);
+      };
+    }
+  }
+
   // --- Start ------------------------------------------------------------------------------------
+
+  enableHlsDirectPlay();
 
   async function start() {
     style();
