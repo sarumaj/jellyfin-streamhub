@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,6 +15,7 @@ using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Hosting;
@@ -71,7 +74,8 @@ public class MediathekJob
 /// a time, then a scan. A Mediathek video goes into the Mediathek's libraries (made by the plugin),
 /// its subtitles beside it; a feed's video to its own target, with the files its folder has beside
 /// it (NFO, picture, subtitles), in its library (home videos, made by the plugin). A download that
-/// fails three times is dropped (logged). No conversion: the files are MP4 as they are.
+/// fails three times is dropped (logged). Progressive MP4 streams are copied directly; HLS/DASH
+/// playlists (.m3u8, .mpd) are remuxed losslessly into MP4 with Jellyfin's ffmpeg (-c:v copy -c:a copy).
 /// </summary>
 public partial class MediathekDownloads : BackgroundService
 {
@@ -83,16 +87,19 @@ public partial class MediathekDownloads : BackgroundService
     private readonly object _lock = new();
     private readonly IHttpClientFactory _http;
     private readonly ILibraryManager _library;
+    private readonly IMediaEncoder _encoder;
     private readonly ILogger<MediathekDownloads> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="MediathekDownloads"/> class.</summary>
     /// <param name="http">Jellyfin's HTTP clients.</param>
     /// <param name="library">Jellyfin's library.</param>
+    /// <param name="encoder">Jellyfin's media encoder (provides the bundled ffmpeg path).</param>
     /// <param name="logger">The log.</param>
-    public MediathekDownloads(IHttpClientFactory http, ILibraryManager library, ILogger<MediathekDownloads> logger)
+    public MediathekDownloads(IHttpClientFactory http, ILibraryManager library, IMediaEncoder encoder, ILogger<MediathekDownloads> logger)
     {
         _http = http;
         _library = library;
+        _encoder = encoder;
         _logger = logger;
     }
 
@@ -124,6 +131,49 @@ public partial class MediathekDownloads : BackgroundService
         // Jellyfin numbers episodes named "<series> <yyyy-mm-dd>" by their date.
         var aired = job.Aired.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return Path.Combine(root, "series", name, $"{name} {aired} {Safe(job.EpisodeTitle)}.mp4");
+    }
+
+    /// <summary>Whether the video address points to an HLS (.m3u8) or DASH (.mpd) manifest.</summary>
+    /// <param name="video">The video's address.</param>
+    /// <returns>True when ffmpeg must remux the manifest instead of a direct HTTP download.</returns>
+    public static bool IsPlaylist(Uri video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        return video.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+            || video.AbsolutePath.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Arguments for ffmpeg to remux an HLS/DASH stream losslessly into an MP4 file.</summary>
+    /// <param name="video">The manifest URL.</param>
+    /// <param name="outputPath">The destination file path (typically ending in .part).</param>
+    /// <returns>The ffmpeg argument list.</returns>
+    public static IReadOnlyList<string> BuildFfmpegArguments(Uri video, string outputPath)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        ArgumentException.ThrowIfNullOrEmpty(outputPath);
+        return new[]
+        {
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "http,https,tls,tcp,crypto",
+            "-i",
+            video.ToString(),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-c:s",
+            "mov_text",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            outputPath,
+        };
     }
 
     /// <summary>A file or folder name from a title: no separators or characters Windows refuses.</summary>
@@ -215,8 +265,14 @@ public partial class MediathekDownloads : BackgroundService
         {
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             var client = _http.CreateClient(NamedClient.Default);
-            using (var response = await client.GetAsync(new Uri(job.Video), HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
+            var videoUri = new Uri(job.Video);
+            if (IsPlaylist(videoUri))
             {
+                await RemuxAsync(videoUri, part, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                using var response = await client.GetAsync(videoUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 var output = File.Create(part);
                 await using (output.ConfigureAwait(false))
@@ -256,6 +312,65 @@ public partial class MediathekDownloads : BackgroundService
             File.Delete(part);
             LogFailed(job.Name, job.Tries + 1, error.Message);
             return false;
+        }
+    }
+
+    private async Task RemuxAsync(Uri video, string outputPath, CancellationToken cancellationToken)
+    {
+        var ffmpeg = _encoder.EncoderPath;
+        if (string.IsNullOrWhiteSpace(ffmpeg))
+        {
+            throw new IOException("ffmpeg path is not configured.");
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = ffmpeg,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in BuildFfmpegArguments(video, outputPath))
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        Process process;
+        try
+        {
+            process = Process.Start(startInfo) ?? throw new IOException("Could not start ffmpeg.");
+        }
+        catch (Win32Exception error)
+        {
+            throw new IOException($"Could not start ffmpeg: {error.Message}", error);
+        }
+
+        using (process)
+        {
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                throw;
+            }
+
+            var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+            if (process.ExitCode != 0)
+            {
+                var detail = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+                throw new IOException(string.IsNullOrEmpty(detail) ? $"ffmpeg exited with code {process.ExitCode}." : $"ffmpeg failed: {detail}");
+            }
         }
     }
 

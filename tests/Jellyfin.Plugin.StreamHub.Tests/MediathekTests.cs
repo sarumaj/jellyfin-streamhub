@@ -62,4 +62,26 @@ public class MediathekTests
         Assert.Equal(Path.Combine("/m", "series", "Babylon Berlin", "Babylon Berlin 2026-11-10 Folge 3 8.mp4"), MediathekDownloads.Target("/m", episode));
         Assert.Equal("Untitled", MediathekDownloads.Safe(" .. "));
     }
+
+    [Fact]
+    public void PlaylistDetectionAndFfmpegArgumentsHandleHlsAndDashSafely()
+    {
+        var hls = new Uri("https://manifest.example.org/video/master.m3u8?token=abc");
+        var dash = new Uri("https://manifest.example.org/video/stream.mpd");
+        var mp4 = new Uri("https://cdn.example.org/video/file.mp4");
+
+        Assert.True(MediathekDownloads.IsPlaylist(hls));
+        Assert.True(MediathekDownloads.IsPlaylist(dash));
+        Assert.False(MediathekDownloads.IsPlaylist(mp4));
+
+        var args = MediathekDownloads.BuildFfmpegArguments(hls, "/tmp/out.mp4.part");
+        Assert.Contains("-protocol_whitelist", args);
+        Assert.Contains("http,https,tls,tcp,crypto", args);
+        Assert.Contains(hls.ToString(), args);
+        Assert.Contains("copy", args);
+        Assert.Contains("mov_text", args);
+        Assert.Contains("+faststart", args);
+        Assert.Equal("mp4", args[^2]);
+        Assert.Equal("/tmp/out.mp4.part", args[^1]);
+    }
 }
