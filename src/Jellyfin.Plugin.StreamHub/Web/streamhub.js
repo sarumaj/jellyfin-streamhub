@@ -11,9 +11,11 @@
  *   is fetched into the library.
  * - A feed's video, where enabled: "Save to the library" downloads it into the saved videos'
  *   library, where it stays when the feed drops it.
- * - HLS direct play: jellyfin-web omits "hls" from DirectPlayProfiles, so remote .m3u8 .strm
- *   streams fail with an undefined URL when server transcoding and remuxing are disabled; adding
- *   an HLS Video DirectPlayProfile lets htmlVideoPlayer play them directly via hls.js / native HLS.
+ * - HLS direct play: Jellyfin's StreamBuilder unconditionally marks manifest containers (hls)
+ *   ineligible for direct play, so remote .m3u8 .strm streams return SupportsDirectPlay=false
+ *   and fail with an undefined URL when server transcoding and remuxing are disabled; marking
+ *   such PlaybackInfo responses SupportsDirectPlay=true lets htmlVideoPlayer play them directly
+ *   via hls.js or native HLS.
  *
  * The providers, their links and the TVs come from /StreamHub/Settings. Only Jellyfin's API and
  * the plugin's endpoints are called, with the page's session.
@@ -548,28 +550,38 @@
     }
   }
 
-  function addHlsDirectPlay(body) {
-    if (typeof body !== 'string' || !body.includes('DirectPlayProfiles')) return body;
+  function allowRemoteHlsDirectPlay(data) {
+    const sources = data && data.MediaSources;
+    if (!Array.isArray(sources)) return false;
+    let changed = false;
+    for (const ms of sources) {
+      if (
+        ms &&
+        ms.Protocol === 'Http' &&
+        ms.IsRemote &&
+        typeof ms.Path === 'string' &&
+        /^https?:\/\//i.test(ms.Path) &&
+        /^(hls|m3u8)$/i.test(ms.Container || '') &&
+        !ms.SupportsDirectPlay &&
+        !ms.SupportsDirectStream &&
+        !ms.SupportsTranscoding
+      ) {
+        ms.SupportsDirectPlay = true;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function patchPlaybackInfoText(text) {
+    if (typeof text !== 'string' || !text.includes('MediaSources')) return text;
     let data;
     try {
-      data = JSON.parse(body);
+      data = JSON.parse(text);
     } catch (_) {
-      return body;
+      return text;
     }
-    const profiles = data && data.DeviceProfile && data.DeviceProfile.DirectPlayProfiles;
-    if (!Array.isArray(profiles)) return body;
-    if (profiles.some((p) => p && p.Type === 'Video' && /\bhls\b/i.test(p.Container || ''))) {
-      return body;
-    }
-    // Mirror the browser's own MP4 direct-play codecs so we only advertise codecs it can decode.
-    const mp4 = profiles.find((p) => p && p.Type === 'Video' && /\bmp4\b/i.test(p.Container || ''));
-    profiles.push({
-      Container: 'hls,m3u8',
-      Type: 'Video',
-      VideoCodec: (mp4 && mp4.VideoCodec) || 'h264',
-      AudioCodec: (mp4 && mp4.AudioCodec) || 'aac,mp3',
-    });
-    return JSON.stringify(data);
+    return allowRemoteHlsDirectPlay(data) ? JSON.stringify(data) : text;
   }
 
   function enableHlsDirectPlay() {
@@ -577,25 +589,57 @@
     if (typeof window.XMLHttpRequest === 'function') {
       const proto = window.XMLHttpRequest.prototype;
       const origOpen = proto.open;
-      const origSend = proto.send;
+      const origResponseText = Object.getOwnPropertyDescriptor(proto, 'responseText');
+      const origResponse = Object.getOwnPropertyDescriptor(proto, 'response');
       proto.open = function open(method, url, ...rest) {
         this._streamhubPlaybackInfo =
           String(method || '').toUpperCase() === 'POST' && PLAYBACK_INFO.test(String(url || ''));
         return origOpen.call(this, method, url, ...rest);
       };
-      proto.send = function send(body) {
-        return origSend.call(this, this._streamhubPlaybackInfo ? addHlsDirectPlay(body) : body);
-      };
+      if (origResponseText && origResponseText.get) {
+        Object.defineProperty(proto, 'responseText', {
+          configurable: true,
+          get() {
+            const raw = origResponseText.get.call(this);
+            return this._streamhubPlaybackInfo ? patchPlaybackInfoText(raw) : raw;
+          },
+        });
+      }
+      if (origResponse && origResponse.get) {
+        Object.defineProperty(proto, 'response', {
+          configurable: true,
+          get() {
+            const raw = origResponse.get.call(this);
+            if (!this._streamhubPlaybackInfo) return raw;
+            if (typeof raw === 'string') return patchPlaybackInfoText(raw);
+            if (raw && typeof raw === 'object') allowRemoteHlsDirectPlay(raw);
+            return raw;
+          },
+        });
+      }
     }
     if (typeof window.fetch === 'function') {
       const origFetch = window.fetch;
-      window.fetch = function wrappedFetch(input, init) {
+      window.fetch = async function wrappedFetch(input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || String(input || '');
         const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-        if (method === 'POST' && PLAYBACK_INFO.test(url) && init && typeof init.body === 'string') {
-          return origFetch.call(this, input, { ...init, body: addHlsDirectPlay(init.body) });
+        const res = await origFetch.call(this, input, init);
+        if (method === 'POST' && PLAYBACK_INFO.test(url)) {
+          try {
+            const raw = await res.clone().text();
+            const patched = patchPlaybackInfoText(raw);
+            if (patched !== raw) {
+              return new Response(patched, {
+                status: res.status,
+                statusText: res.statusText,
+                headers: res.headers,
+              });
+            }
+          } catch (_) {
+            // Fall through with the untouched response.
+          }
         }
-        return origFetch.call(this, input, init);
+        return res;
       };
     }
   }
