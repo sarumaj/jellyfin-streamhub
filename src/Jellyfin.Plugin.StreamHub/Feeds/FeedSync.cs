@@ -11,8 +11,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using System.Xml.Linq;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Mediathek;
 
 namespace Jellyfin.Plugin.StreamHub.Feeds;
 
@@ -221,11 +223,59 @@ public partial class FeedSync
                 continue;
             }
 
-            var extension = url.Contains(".srt", StringComparison.OrdinalIgnoreCase) ? "srt" : "vtt";
-            changed |= await FetchOnceAsync(url, Path.Combine(folder, $"{name}.{language}.{extension}"), cancellationToken).ConfigureAwait(false);
+            changed |= await FetchSubtitleAsync(url, folder, name, language, cancellationToken).ConfigureAwait(false);
         }
 
         return changed;
+    }
+
+    private async Task<bool> FetchSubtitleAsync(string url, string folder, string name, string language, CancellationToken cancellationToken)
+    {
+        var vttPath = Path.Combine(folder, $"{name}.{language}.vtt");
+        var srtPath = Path.Combine(folder, $"{name}.{language}.srt");
+        if (File.Exists(vttPath) || File.Exists(srtPath) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return false;
+        }
+
+        try
+        {
+            var bytes = await _http.GetByteArrayAsync(uri, cancellationToken).ConfigureAwait(false);
+            var text = Encoding.UTF8.GetString(bytes);
+            if (text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith('<'))
+            {
+                var srt = Ttml.ToSrt(text);
+                if (srt.Length == 0)
+                {
+                    return false;
+                }
+
+                var temporary = srtPath + ".tmp";
+                await File.WriteAllTextAsync(temporary, srt, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                File.Move(temporary, srtPath, overwrite: true);
+                return true;
+            }
+
+            var path = url.Contains(".srt", StringComparison.OrdinalIgnoreCase) ? srtPath : vttPath;
+            var tmp = path + ".tmp";
+            await File.WriteAllBytesAsync(tmp, bytes, cancellationToken).ConfigureAwait(false);
+            File.Move(tmp, path, overwrite: true);
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            // A subtitle that fails now is tried again by the next run.
+            return false;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private async Task<bool> FetchOnceAsync(string url, string path, CancellationToken cancellationToken)
