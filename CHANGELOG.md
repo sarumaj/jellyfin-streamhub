@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-07
+
+### Fixed
+
+- **web:** advertise HLS video DirectPlayProfile for browser playback of .m3u8 feeds
+
 ## 0.7.0 - 2026-12-07
 
 ### Added
