@@ -6,6 +6,21 @@ section.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-07
+
+### Added
+
+- **feeds:** save HLS and DASH feed streams via lossless ffmpeg remux
+- **feeds:** convert TTML/EBU-TT-D feed subtitles to SubRip
+
+### Fixed
+
+- **feeds:** skip Save to the library for HLS and DASH playlists
+
+### Dependencies
+
+- pin docker/dockerfile docker tag to 572cebb
+
 ## 0.5.2 - 2026-12-05
 
 ### Fixed
