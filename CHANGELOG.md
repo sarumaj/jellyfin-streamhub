@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-07
+
+### Added
+
+- **catalog:** support per-provider TMDB watch region
+
 ## 0.6.0 - 2026-12-07
 
 ### Added
