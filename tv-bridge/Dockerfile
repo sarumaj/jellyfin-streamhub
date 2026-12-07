@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tv-bridge (tv_bridge.py): Android TV's remote protocol (androidtvremote2) and Apple TV's
 # Companion protocol (pyatv), with aiohttp for its API. Every package from wheels, checked
