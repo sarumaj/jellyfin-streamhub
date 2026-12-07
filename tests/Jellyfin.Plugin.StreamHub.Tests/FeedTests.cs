@@ -31,7 +31,11 @@ internal sealed class FeedStand : HttpMessageHandler
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
 
-        var body = path == "/feed.json" ? FeedJson : "content of " + path;
+        var body = path == "/feed.json"
+            ? FeedJson
+            : path == "/song.xml"
+                ? "<?xml version=\"1.0\" encoding=\"utf-8\"?><tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"00:00:01.000\" end=\"00:00:03.000\">Hallo</p></div></body></tt>"
+                : "content of " + path;
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8) });
     }
 }
@@ -97,6 +101,27 @@ public sealed class FeedTests : IDisposable
         Assert.Contains("<premiered>2026-10-19</premiered>", nfo, StringComparison.Ordinal);
         // A language that is no code is no file name.
         Assert.DoesNotContain("/bad.vtt", _stand.Calls);
+    }
+
+    [Fact]
+    public async Task TtmlSubtitlesAreConvertedToSubRipOnce()
+    {
+        var item = Song();
+        item.Subtitles.Clear();
+        item.Subtitles["de"] = "https://cdn.example.org/song.xml";
+
+        var report = await Run(item);
+
+        Assert.Equal(1, report.Written);
+        var folder = "Children/Songs/Song One [song-1]";
+        var srtPath = Path.Combine(_root, folder, "Song One.de.srt");
+        Assert.True(File.Exists(srtPath));
+        Assert.Contains("00:00:01,000 --> 00:00:03,000\nHallo", File.ReadAllText(srtPath), StringComparison.Ordinal);
+
+        _stand.Calls.Clear();
+        var second = await Run(item);
+        Assert.Equal(0, second.Written);
+        Assert.Empty(_stand.Calls);
     }
 
     [Fact]

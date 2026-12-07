@@ -115,8 +115,8 @@ that cannot be read keeps its library as it was, and the task reports the failur
 - `id`: unique and lasting within the feed; `title` and `video` (http or https) are required.
 - `collection`: the folders it is in, `/` between them; empty: the library's top.
 - `published`: a date (`YYYY-MM-DD`; a longer ISO time is cut).
-- `image`: a JPEG or PNG; `subtitles`: WebVTT or SubRip by language code. Both are fetched
-  once.
+- `image`: a JPEG or PNG; `subtitles`: WebVTT, SubRip or TTML/EBU-TT-D (converted to SubRip) by
+  language code. Both are fetched once.
 
 **Saving** (setting *Feed saving*, off by default): a feed video's page then has *Save to the
 library*, for everyone who sees it. The video is downloaded once, in the background (the
