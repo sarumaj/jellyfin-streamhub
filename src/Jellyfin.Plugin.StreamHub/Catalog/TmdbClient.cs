@@ -118,6 +118,41 @@ public class TmdbClient
     public Task<JsonDocument> DetailsAsync(string kind, int tmdbId, CancellationToken cancellationToken)
         => GetAsync(string.Create(CultureInfo.InvariantCulture, $"{kind}/{tmdbId}"), new Dictionary<string, string>(), cancellationToken);
 
+    /// <summary>TMDB's ids of the providers that offer the title, by region and kind of offer.</summary>
+    /// <param name="kind">movie or tv.</param>
+    /// <param name="tmdbId">TMDB's id.</param>
+    /// <param name="cancellationToken">The run's cancellation.</param>
+    /// <returns>The offers, keyed by ISO region code.</returns>
+    public async Task<Dictionary<string, Dictionary<string, List<int>>>> OffersByRegionAsync(
+        string kind,
+        int tmdbId,
+        CancellationToken cancellationToken)
+    {
+        using var data = await GetAsync(
+            string.Create(CultureInfo.InvariantCulture, $"{kind}/{tmdbId}/watch/providers"),
+            new Dictionary<string, string>(),
+            cancellationToken).ConfigureAwait(false);
+        var byRegion = new Dictionary<string, Dictionary<string, List<int>>>(StringComparer.OrdinalIgnoreCase);
+        if (data.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var region in results.EnumerateObject().Where(r => r.Value.ValueKind == JsonValueKind.Object))
+            {
+                var offers = new Dictionary<string, List<int>>();
+                foreach (var offer in region.Value.EnumerateObject().Where(o => o.Value.ValueKind == JsonValueKind.Array))
+                {
+                    offers[offer.Name] = offer.Value.EnumerateArray()
+                        .Where(p => p.TryGetProperty("provider_id", out _))
+                        .Select(p => p.GetProperty("provider_id").GetInt32())
+                        .ToList();
+                }
+
+                byRegion[region.Name] = offers;
+            }
+        }
+
+        return byRegion;
+    }
+
     /// <summary>TMDB's ids of the providers that offer the title in the region, by kind of offer.</summary>
     /// <param name="kind">movie or tv.</param>
     /// <param name="tmdbId">TMDB's id.</param>
@@ -126,25 +161,8 @@ public class TmdbClient
     /// <returns>The offers.</returns>
     public async Task<Dictionary<string, List<int>>> OffersAsync(string kind, int tmdbId, string region, CancellationToken cancellationToken)
     {
-        using var data = await GetAsync(
-            string.Create(CultureInfo.InvariantCulture, $"{kind}/{tmdbId}/watch/providers"),
-            new Dictionary<string, string>(),
-            cancellationToken).ConfigureAwait(false);
-        var offers = new Dictionary<string, List<int>>();
-        if (data.RootElement.TryGetProperty("results", out var results)
-            && results.TryGetProperty(region, out var here)
-            && here.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var offer in here.EnumerateObject().Where(o => o.Value.ValueKind == JsonValueKind.Array))
-            {
-                offers[offer.Name] = offer.Value.EnumerateArray()
-                    .Where(p => p.TryGetProperty("provider_id", out _))
-                    .Select(p => p.GetProperty("provider_id").GetInt32())
-                    .ToList();
-            }
-        }
-
-        return offers;
+        var byRegion = await OffersByRegionAsync(kind, tmdbId, cancellationToken).ConfigureAwait(false);
+        return byRegion.TryGetValue(region, out var offers) ? offers : new Dictionary<string, List<int>>();
     }
 
     /// <summary>[season, episode] of every aired episode (specials, season 0, left out).</summary>

@@ -22,6 +22,9 @@ public class Provider
     /// <summary>Gets or sets TMDB's kinds of offer that count: flatrate (a subscription), free, ads; empty: flatrate.</summary>
     public List<string> Monetization { get; set; } = new();
 
+    /// <summary>Gets or sets the provider's TMDB watch region (ISO country code, e.g. PL); empty: the catalog's Region.</summary>
+    public string Region { get; set; } = string.Empty;
+
     /// <summary>Gets or sets Wikidata's property of the provider's own film id (e.g. P1874), empty: none.</summary>
     public string WikidataMovie { get; set; } = string.Empty;
 

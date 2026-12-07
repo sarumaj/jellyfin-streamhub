@@ -111,7 +111,7 @@ public class CatalogSync
                     continue;
                 }
 
-                foreach (var title in await _tmdb.PopularAsync(kind, provider, _config.Region, count, cancellationToken).ConfigureAwait(false))
+                foreach (var title in await _tmdb.PopularAsync(kind, provider, RegionOf(provider), count, cancellationToken).ConfigureAwait(false))
                 {
                     wanted.TryAdd(title.Key, title);
                 }
@@ -133,13 +133,15 @@ public class CatalogSync
                 continue;
             }
 
-            var offers = await _tmdb.OffersAsync(kind, tmdbId, _config.Region, cancellationToken).ConfigureAwait(false);
+            var offersByRegion = await _tmdb.OffersByRegionAsync(kind, tmdbId, cancellationToken).ConfigureAwait(false);
             var provider = _config.Providers.FirstOrDefault(p =>
-                (p.Monetization.Count > 0 ? p.Monetization : new List<string> { "flatrate" })
-                .Any(o => offers.TryGetValue(o, out var listed) && listed.Any(p.TmdbIds.Contains)));
+                offersByRegion.TryGetValue(RegionOf(p), out var offers)
+                && (p.Monetization.Count > 0 ? p.Monetization : new List<string> { "flatrate" })
+                    .Any(o => offers.TryGetValue(o, out var listed) && listed.Any(p.TmdbIds.Contains)));
             if (provider is null)
             {
-                report.Messages.Add($"{entry}: on none of the providers in {_config.Region}, left out");
+                var regions = _config.Providers.Select(RegionOf).Distinct(StringComparer.OrdinalIgnoreCase);
+                report.Messages.Add($"{entry}: on none of the providers in {string.Join(", ", regions)}, left out");
                 continue;
             }
 
@@ -193,6 +195,9 @@ public class CatalogSync
             .Where(t => state.Wikidata.TryGetValue(t.Key, out var c) && c.Id.Length > 0)
             .ToDictionary(t => t.Key, t => state.Wikidata[t.Key].Id);
     }
+
+    private string RegionOf(Provider provider)
+        => string.IsNullOrWhiteSpace(provider.Region) ? _config.Region : provider.Region.Trim().ToUpperInvariant();
 
     private static string Property(Provider provider, string kind) => kind == "movie" ? provider.WikidataMovie : provider.WikidataSeries;
 

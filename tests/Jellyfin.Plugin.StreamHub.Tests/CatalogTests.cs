@@ -27,8 +27,11 @@ internal sealed class Stand : HttpMessageHandler
     // (kind, TMDB provider id) -> the titles discover lists, the most popular first.
     public Dictionary<(string Kind, int Provider), List<object>> Discover { get; } = new();
 
-    // (kind, TMDB id) -> offers by kind ("flatrate": [ids]).
+    // (kind, TMDB id) -> offers by kind ("flatrate": [ids]) in DE.
     public Dictionary<(string Kind, int Id), Dictionary<string, int[]>> Offers { get; } = new();
+
+    // (kind, TMDB id, region) -> offers by kind ("free": [ids]) in an explicit region.
+    public Dictionary<(string Kind, int Id, string Region), Dictionary<string, int[]>> RegionalOffers { get; } = new();
 
     // TMDB id of a series -> its seasons: season -> episodes' air dates.
     public Dictionary<int, Dictionary<int, string[]>> Seasons { get; } = new();
@@ -78,9 +81,20 @@ internal sealed class Stand : HttpMessageHandler
         }
         else if (parts.Length == 4 && parts[2] == "watch")
         {
-            var offers = Offers.GetValueOrDefault((parts[0], int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)))
-                ?? new Dictionary<string, int[]>();
-            body = new { results = new { DE = offers.ToDictionary(o => o.Key, o => o.Value.Select(i => new { provider_id = i })) } };
+            var kind = parts[0];
+            var id = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+            var results = new Dictionary<string, object>();
+            if (Offers.TryGetValue((kind, id), out var deOffers))
+            {
+                results["DE"] = deOffers.ToDictionary(o => o.Key, o => o.Value.Select(i => new { provider_id = i }));
+            }
+
+            foreach (var ((rKind, rId, region), offers) in RegionalOffers.Where(e => e.Key.Kind == kind && e.Key.Id == id))
+            {
+                results[region] = offers.ToDictionary(o => o.Key, o => o.Value.Select(i => new { provider_id = i }));
+            }
+
+            body = new { results };
         }
         else if (parts.Length == 4 && parts[2] == "season")
         {
@@ -287,5 +301,37 @@ public sealed class CatalogTests : IDisposable
         Assert.Equal("1", ids["Tmdb"]);
         Assert.Equal("netflix", ids["StreamHub"]);
         Assert.Equal("80100172", ids["StreamHubId"]);
+    }
+
+    [Fact]
+    public async Task AProviderCanOverrideTheCatalogRegion()
+    {
+        var config = Config();
+        var artePl = new Provider
+        {
+            Key = "arte_pl",
+            Name = "ARTE PL",
+            Region = "pl",
+            SearchUrl = "https://www.arte.tv/pl/search/?q={title}",
+        };
+        artePl.TmdbIds.Add(234);
+        artePl.Monetization.Add("free");
+        config.Providers.Add(artePl);
+        config.Titles.AddRange(new[] { "movie:60", "movie:61" });
+
+        _stand.Discover[("movie", 234)] = new List<object> { Film(10) };
+        _stand.RegionalOffers[("movie", 60, "PL")] = new Dictionary<string, int[]> { ["free"] = new[] { 234 } };
+        // Offered on Netflix only in PL, not DE: Netflix is DE-only so movie:61 must not match.
+        _stand.RegionalOffers[("movie", 61, "PL")] = new Dictionary<string, int[]> { ["flatrate"] = new[] { 8 } };
+
+        var state = new CatalogState();
+        var report = await Sync(config).RunAsync(state, CancellationToken.None);
+
+        Assert.Contains(_stand.Calls, c => c.Contains("with_watch_providers=234", StringComparison.Ordinal) && c.Contains("watch_region=PL", StringComparison.Ordinal));
+        Assert.Contains(_stand.Calls, c => c.Contains("with_watch_providers=8", StringComparison.Ordinal) && c.Contains("watch_region=DE", StringComparison.Ordinal));
+        Assert.Equal("arte_pl", state.Titles["movie:10"].Provider);
+        Assert.Equal("arte_pl", state.Titles["movie:60"].Provider);
+        Assert.False(state.Titles.ContainsKey("movie:61"));
+        Assert.Contains(report.Messages, m => m.StartsWith("movie:61: on none of the providers in DE, PL", StringComparison.Ordinal));
     }
 }
