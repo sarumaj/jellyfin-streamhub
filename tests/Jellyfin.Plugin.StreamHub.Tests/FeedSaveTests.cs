@@ -83,9 +83,15 @@ public sealed class FeedSaveTests : IDisposable
         File.WriteAllText(outside, "https://cdn.example.org/x.mp4\n");
         var local = Path.Combine(folder, "Local.strm");
         File.WriteAllText(local, "file:///etc/passwd\n");
+        var hls = Path.Combine(folder, "Stream.strm");
+        File.WriteAllText(hls, "https://cdn.example.org/stream/master.m3u8?token=1\n");
+        var dash = Path.Combine(folder, "Dash.strm");
+        File.WriteAllText(dash, "https://cdn.example.org/stream/manifest.mpd\n");
 
         Assert.Null(FeedSaves.Of(_config, outside));
         Assert.Null(FeedSaves.Of(_config, local));
+        Assert.Null(FeedSaves.Of(_config, hls));
+        Assert.Null(FeedSaves.Of(_config, dash));
         Assert.Null(FeedSaves.Of(_config, Path.Combine(folder, "Song One.nfo")));
         Assert.Null(FeedSaves.Of(_config, Path.Combine(folder, "Missing.strm")));
         Assert.Null(FeedSaves.Of(_config, null));
