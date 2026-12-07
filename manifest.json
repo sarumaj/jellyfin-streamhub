@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.7.0.0",
+        "changelog": "\n### Added\n\n- **catalog:** support per-provider TMDB watch region",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.7.0/jellyfin-streamhub_0.7.0.zip",
+        "checksum": "0afd94fb7eb928626592720c1ad75547",
+        "timestamp": "2026-12-07T12:16:52Z"
+      },
+      {
         "version": "0.6.0.0",
         "changelog": "\n### Added\n\n- **feeds:** save HLS and DASH feed streams via lossless ffmpeg remux\n- **feeds:** convert TTML/EBU-TT-D feed subtitles to SubRip\n\n### Fixed\n\n- **feeds:** skip Save to the library for HLS and DASH playlists\n\n### Dependencies\n\n- pin docker/dockerfile docker tag to 572cebb",
         "targetAbi": "12.4.0.0",
