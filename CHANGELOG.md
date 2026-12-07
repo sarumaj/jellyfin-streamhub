@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-07
+
+### Fixed
+
+- **web:** mark remote HLS PlaybackInfo responses direct-playable
+
 ## 0.7.1 - 2026-12-07
 
 ### Fixed
