@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.7.2.0",
+        "changelog": "\n### Fixed\n\n- **web:** mark remote HLS PlaybackInfo responses direct-playable",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.7.2/jellyfin-streamhub_0.7.2.zip",
+        "checksum": "bced965c6639b7f5174714cf46df9d63",
+        "timestamp": "2026-12-07T19:31:34Z"
+      },
+      {
         "version": "0.7.1.0",
         "changelog": "\n### Fixed\n\n- **web:** advertise HLS video DirectPlayProfile for browser playback of .m3u8 feeds",
         "targetAbi": "12.4.0.0",
