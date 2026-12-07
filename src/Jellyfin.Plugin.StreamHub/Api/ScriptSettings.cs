@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using Jellyfin.Plugin.StreamHub.Configuration;
 
 #pragma warning disable CA2227 // a JSON answer, set once
 
@@ -17,6 +20,31 @@ public class ScriptSettings
 
     /// <summary>Gets or sets a value indicating whether a feed's video may be saved into the library.</summary>
     public bool FeedSaving { get; set; }
+
+    /// <summary>Builds the browser-safe settings from the plugin's configuration.</summary>
+    /// <param name="config">The plugin's configuration.</param>
+    /// <returns>The web script's settings, without secrets.</returns>
+    public static ScriptSettings From(PluginConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return new ScriptSettings
+        {
+            Providers = config.Providers.ToDictionary(
+                p => p.Key,
+                p => new ScriptProvider
+                {
+                    Name = p.Name,
+                    MovieUrl = p.MovieUrl,
+                    SeriesUrl = p.SeriesUrl,
+                    SearchUrl = p.SearchUrl,
+                    Mediathek = config.MediathekSaving && p.Mediathek.Length > 0,
+                }),
+            FeedSaving = config.FeedSaving,
+            Tvs = config.TvBridgeUrl.Length == 0
+                ? new()
+                : config.Tvs.Select(t => new ScriptTv { Name = t.Name, Label = t.Label.Length > 0 ? t.Label : t.Name }).ToList(),
+        };
+    }
 }
 
 /// <summary>A provider as the script needs it.</summary>

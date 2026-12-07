@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-using System.IO;
-using System.Linq;
 using System.Net.Mime;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Microsoft.AspNetCore.Authorization;
@@ -51,22 +49,6 @@ public class StreamHubController : ControllerBase
 #pragma warning restore CA1822
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        return new ScriptSettings
-        {
-            Providers = config.Providers.ToDictionary(
-                p => p.Key,
-                p => new ScriptProvider
-                {
-                    Name = p.Name,
-                    MovieUrl = p.MovieUrl,
-                    SeriesUrl = p.SeriesUrl,
-                    SearchUrl = p.SearchUrl,
-                    Mediathek = config.MediathekSaving && p.Mediathek.Length > 0,
-                }),
-            FeedSaving = config.FeedSaving,
-            Tvs = config.TvBridgeUrl.Length == 0
-                ? new()
-                : config.Tvs.Select(t => new ScriptTv { Name = t.Name, Label = t.Label.Length > 0 ? t.Label : t.Name }).ToList(),
-        };
+        return ScriptSettings.From(config);
     }
 }
