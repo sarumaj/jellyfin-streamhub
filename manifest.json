@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.6.0.0",
+        "changelog": "\n### Added\n\n- **feeds:** save HLS and DASH feed streams via lossless ffmpeg remux\n- **feeds:** convert TTML/EBU-TT-D feed subtitles to SubRip\n\n### Fixed\n\n- **feeds:** skip Save to the library for HLS and DASH playlists\n\n### Dependencies\n\n- pin docker/dockerfile docker tag to 572cebb",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.6.0/jellyfin-streamhub_0.6.0.zip",
+        "checksum": "90be33f78071291a182bfbb79ce96cb5",
+        "timestamp": "2026-12-07T12:16:42Z"
+      },
+      {
         "version": "0.5.2.0",
         "changelog": "\n### Fixed\n\n- **release:** check HTTP status before parsing existing release JSON\n- **tv-bridge:** add missing six==1.17.0 requirement",
         "targetAbi": "12.4.0.0",
