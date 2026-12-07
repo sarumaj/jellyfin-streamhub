@@ -11,6 +11,13 @@
       "groupName": "Jellyfin"
     },
     {
+      "description": "Jellyfin 12 targets net10.0, so global.json and the CI .NET SDK image stay on 10.x and move together (the .NET 11 SDK image lacks the 10.0 runtime the net10.0 tests need)",
+      "matchPackageNames": ["dotnet-sdk", "mcr.microsoft.com/dotnet/sdk"],
+      "groupName": ".NET SDK",
+      "allowedVersions": "<11.0.0",
+      "schedule": ["* 0-5 * * 1"]
+    },
+    {
       "description": "pyatv 0.18.0 is incompatible with srptools 2.x",
       "matchPackageNames": ["srptools"],
       "allowedVersions": "<2.0.0"
