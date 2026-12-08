@@ -3,7 +3,7 @@
 # tv-bridge (tv_bridge.py): Android TV's remote protocol (androidtvremote2) and Apple TV's
 # Companion protocol (pyatv), with aiohttp for its API. Every package from wheels, checked
 # against its hashes. Runs as an unprivileged user; /data keeps the pairings' keys.
-FROM docker.io/library/python:3.13.11-slim-trixie@sha256:2b9c9803c6a287cafa0a8c917211dddd23dcd2016f049690ee5219f5d3f1636e
+FROM docker.io/library/python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /tmp/requirements.txt \

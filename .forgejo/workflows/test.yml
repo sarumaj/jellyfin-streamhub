@@ -45,7 +45,7 @@ jobs:
 
   tv-bridge:
     runs-on: docker
-    container: docker.io/library/python:3.13.11-slim-trixie@sha256:2b9c9803c6a287cafa0a8c917211dddd23dcd2016f049690ee5219f5d3f1636e
+    container: docker.io/library/python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
     timeout-minutes: 15
     steps:
       - name: Check out
