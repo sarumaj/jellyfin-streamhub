@@ -9,7 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
     <!-- Jellyfin's assemblies at run time too: the tests load the plugin's types. -->
     <PackageReference Include="Jellyfin.Controller" Version="12.4.0" />
   </ItemGroup>
