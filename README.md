@@ -42,6 +42,27 @@ from the German Mediathek work; releases come from the release bot ([Releases](#
 Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
 own players play them. StreamHub never touches a stream.
 
+## Screenshots
+
+In Jellyfin 12.4's web client, with invented titles: the catalog came from a stand-in for TMDB,
+the posters were drawn for the demo, and the TVs have no tv-bridge behind them.
+
+The catalog's two libraries on Jellyfin's home page, beside any of your own.
+
+![Jellyfin's home page with the Streaming films and Streaming series libraries](docs/screenshots/catalog.png)
+
+A catalog title: under its buttons, the provider it streams on.
+
+![A catalog series' page, marked Netflix, with its play button](docs/screenshots/title.png)
+
+**Play** with TVs set up: this device, or one of the TVs.
+
+![The question where to watch a film: on this device, the living room TV or the bedroom TV](docs/screenshots/play-where.png)
+
+The plugin's settings page opens with the sync's status and its last runs.
+
+![The settings page: the last sync, titles per provider, Sync now and the last runs](docs/screenshots/settings.png)
+
 ## Install
 
 Requires Jellyfin 12.4 or later.
