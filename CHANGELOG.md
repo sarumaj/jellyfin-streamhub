@@ -6,6 +6,12 @@ section.
 
 ## Unreleased
 
+## 0.7.3 - 2026-12-14
+
+### Dependencies
+
+- update all patch dependencies
+
 ## 0.7.2 - 2026-12-07
 
 ### Fixed
