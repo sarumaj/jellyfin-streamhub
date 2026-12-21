@@ -6,6 +6,15 @@ section.
 
 ## Unreleased
 
+## 0.7.4 - 2026-12-21
+
+### Dependencies
+
+- update dependency multidict to v7.3.0
+- update dependency urllib3 to v2.8.1
+- update dependency tinytag to v2.3.3
+- update all non-major dependencies
+
 ## 0.7.3 - 2026-12-14
 
 ### Dependencies
