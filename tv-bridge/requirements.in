@@ -1,0 +1,12 @@
+# tv-bridge's packages (Dockerfile): only the direct ones. requirements.txt beside it is compiled
+# from this file by pip-compile (pip-tools, README.md, Dependencies), every package pinned with
+# its files' hashes.
+# Android TV's remote protocol.
+androidtvremote2
+# Apple TV's Companion protocol.
+pyatv
+# pyatv 0.18.0 is incompatible with srptools 2.x, which it does not declare.
+srptools<2
+# The API (tv_bridge.py, aiohttp.web) and the TVs' discovery (zeroconf), imported directly.
+aiohttp
+zeroconf

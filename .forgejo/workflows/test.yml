@@ -56,6 +56,19 @@ jobs:
           git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
 
+      # tv-bridge/requirements.txt is pip-compile's output from requirements.in (tv-bridge/README.md,
+      # Dependencies), in the image's Python: compiled again, by the same pip-tools, it must not
+      # change. pip-compile keeps the pins of the existing file, so this fails only where the two
+      # files disagree.
+      - name: requirements.txt is up to date
+        working-directory: tv-bridge
+        run: |
+          python -m venv /tmp/pip-tools
+          /tmp/pip-tools/bin/pip install -q pip==26.3 pip-tools==7.7.0
+          /tmp/pip-tools/bin/pip-compile -q --generate-hashes --strip-extras --allow-unsafe \
+            --output-file=requirements.txt requirements.in
+          git diff --exit-code requirements.txt
+
       # The image's packages, as its Dockerfile installs them (from wheels, by their hashes).
       - name: Packages
         run: |

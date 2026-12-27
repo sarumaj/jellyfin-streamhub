@@ -25,8 +25,9 @@ sidecar for the TVs.
   packaging (`package.sh`), publishing (`publish.sh`) and manifest (`manifest.py`); `manifest.json`:
   the plugin repository Jellyfin reads, written by the release workflow only.
 - `tv-bridge/`: the sidecar for *Play on TV* (Python: `tv_bridge.py`, its image, its packages
-  pinned with hashes in `requirements.txt`, unittest tests). It only talks to the TVs; the plugin
-  (`Api/TvController.cs`) checks the session and decides what opens.
+  in `requirements.in`, compiled by pip-compile to `requirements.txt` with hashes, unittest
+  tests). It only talks to the TVs; the plugin (`Api/TvController.cs`) checks the session and
+  decides what opens.
 
 ## Rules
 
