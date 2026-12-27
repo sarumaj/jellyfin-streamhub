@@ -74,6 +74,25 @@ server's as StreamHub's fallback (*A second tv-bridge*), the same key for both.
 - StreamHub asks the main one's `/health` first (2 seconds) and sends the launch to the fallback
   when it does not answer.
 
+## Dependencies
+
+`requirements.in` names the packages tv-bridge needs itself; `requirements.txt` is compiled from
+it by [pip-tools](https://pip-tools.readthedocs.io/)' `pip-compile`, every package (theirs too)
+at an exact version with its files' hashes, as the image and a release's archive install it. To
+add or update one, edit `requirements.in` and compile again, with the image's Python (3.15) and
+the pip-tools that CI pins (`.forgejo/workflows/test.yml`, job `tv-bridge`); CI fails when the
+two files disagree:
+
+```sh
+cd tv-bridge && python3.15 -m venv /tmp/pip-tools
+/tmp/pip-tools/bin/pip install pip==26.3 pip-tools==7.7.0
+/tmp/pip-tools/bin/pip-compile --generate-hashes --strip-extras --allow-unsafe \
+  --output-file=requirements.txt requirements.in
+```
+
+pip-compile keeps the versions already in `requirements.txt`; `--upgrade-package <name>` raises
+one (with what it needs), `--upgrade` all. Renovate does the same in its pull requests.
+
 ## API
 
 `POST /launch` with the header `X-TV-Bridge-Token` and `{"tv": "living", "link": "https://…",
