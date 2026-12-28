@@ -68,7 +68,8 @@ The plugin's settings page opens with the sync's status and its last runs.
 Requires Jellyfin 12.4 or later.
 
 1. In Jellyfin's dashboard, *Plugins*, *Repositories*, add the repository
-   `https://git.ciepiela.org/dawid/jellyfin-streamhub/raw/branch/main/manifest.json`.
+   `https://git.ciepiela.org/dawid/jellyfin-streamhub/raw/branch/main/manifest.json`
+   (a release appears there once its manifest pull request is merged, see Releases).
 2. Install *StreamHub* from the catalog and restart Jellyfin.
 3. In *Plugins*, *StreamHub*: your TMDB API key (themoviedb.org, *Settings*, *API*, free for
    personal use), your region, and the providers you subscribe to.
@@ -154,11 +155,21 @@ and saves what someone chooses.
 The release bot tags a version (`vX.Y.Z`) from the Conventional Commits since the last one and
 writes its section of [CHANGELOG.md](CHANGELOG.md) (Commitizen, `.cz.toml`). The tag's workflow
 (`.forgejo/workflows/release.yml`) tests and builds the plugin with that version, publishes
-`jellyfin-streamhub_X.Y.Z.zip` (the assembly and its `meta.json`) as the release's file, adds the
-version with the zip's MD5 to `manifest.json` on main, and pushes tv-bridge's image
+`jellyfin-streamhub_X.Y.Z.zip` (the assembly and its `meta.json`) and `tv-bridge_X.Y.Z.tar.gz`
+as the release's files, and pushes tv-bridge's image
 (`git.ciepiela.org/dawid/streamhub-tv-bridge:X.Y.Z` and `:latest`; it needs the repository's
-secret `PACKAGES_TOKEN`, a token that may write packages). Jellyfin's plugin catalog offers a
-new version from the manifest.
+secret `PACKAGES_TOKEN`, a token that may write packages).
+
+main is protected, so the workflow does not push to it: it adds the version with the zip's MD5
+to `manifest.json` in a pull request from the branch `release-manifest`
+(*chore(release): vX.Y.Z in the plugin manifest*), which a further release joins while it is
+open. Jellyfin's plugin catalog offers a new version once that pull request is merged.
+
+A release's files and image are never replaced silently: deployments pin their checksums, and
+the plugin's build is not byte for byte reproducible. Run again (by hand: *Run workflow* with the
+tag, which builds the tag with main's scripts), the workflow keeps the files that are the same
+and the image that is there, and stops at a file with other content. *replace* replaces them;
+then update the pinned checksums.
 
 ## Data and responsibility
 

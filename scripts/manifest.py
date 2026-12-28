@@ -4,8 +4,8 @@
 
 Usage: manifest.py <manifest.json> <version X.Y.Z> <sourceUrl> <md5> [changelog]
 
-The plugin's entry comes from build/meta.json; its versions are kept newest first, a version
-released again replaces its entry.
+The plugin's entry comes from build/meta.json (of the current directory: the released tag's);
+its versions are kept newest first, a version released again replaces its entry.
 """
 
 import datetime
@@ -43,7 +43,7 @@ def main(argv: list[str]) -> int:
         return 2
     path = Path(argv[1])
     manifest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-    meta = json.loads((Path(__file__).resolve().parents[1] / "build" / "meta.json").read_text(encoding="utf-8"))
+    meta = json.loads(Path("build/meta.json").read_text(encoding="utf-8"))
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     changelog = argv[5] if len(argv) > 5 else ""
     path.write_text(json.dumps(update(manifest, meta, argv[2], argv[3], argv[4], changelog, now), indent=2) + "\n", encoding="utf-8")

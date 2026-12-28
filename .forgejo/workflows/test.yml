@@ -83,6 +83,24 @@ jobs:
       - name: Tests
         run: python -m unittest discover -s tv-bridge/tests -v
 
+  # The release's scripts (scripts/): publishing, the manifest and its pull request, against
+  # stand-ins of Forgejo's API.
+  release-scripts:
+    runs-on: docker
+    container: docker.io/library/python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        run: |
+          apt-get update -qq && apt-get install -y -qq curl git >/dev/null
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Tests
+        run: python -m unittest discover -s tests/scripts -v
+
   markdown:
     runs-on: docker
     container: docker.io/library/node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
