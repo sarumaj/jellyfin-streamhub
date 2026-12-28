@@ -1,6 +1,13 @@
 # A release, from a tag the release bot pushes (vX.Y.Z, from the Conventional Commits since the
-# last one) or by hand: the plugin's zip as the release's file, its version in manifest.json on
-# main (the plugin repository Jellyfin installs from), and tv-bridge's image in the registry.
+# last one) or by hand: the plugin's zip and tv-bridge's archive as the release's files, its
+# version for manifest.json on main (the plugin repository Jellyfin installs from) as a pull
+# request, and tv-bridge's image in the registry. main is protected: the workflow never pushes
+# to it.
+#
+# By hand (workflow_dispatch from main), the tag's code is built and released with main's
+# scripts. A release's files and image that exist already are kept; files with other content
+# stop the run, since deployments pin their checksums: replace replaces them (then update the
+# pinned checksums).
 name: Release
 "on":
   push:
@@ -11,30 +18,44 @@ name: Release
         description: The tag to release (vX.Y.Z)
         type: string
         required: true
+      replace:
+        description: Replace the release's files and image if they differ
+        type: boolean
+        default: false
+
+# One release at a time: the manifest's pull request is one branch.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: docker
     container: mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff
     timeout-minutes: 30
+    outputs:
+      md5: ${{ steps.package.outputs.md5 }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      REPLACE: ${{ format('{0}', inputs.replace) }}
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     steps:
       - name: Check the tag
         run: |
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::$TAG is not a release tag (vX.Y.Z)"; exit 1 ;;
-          esac
+          if ! printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::$TAG is not a release tag (vX.Y.Z)"; exit 1
+          fi
 
+      # The tag's code, which package.sh (the tag's) builds; the scripts that publish it and its
+      # manifest of the workflow's commit (the tag's own, or main's by hand) in /tmp/release.
       - name: Check out the tag
         run: |
           git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
           auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
-          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --tags origin
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --tags origin "${{ github.sha }}"
           git checkout -q "refs/tags/$TAG"
+          mkdir -p /tmp/release && git archive "${{ github.sha }}" scripts | tar -x -C /tmp/release
 
       - name: Tools
         run: apt-get update -qq && apt-get install -y -qq python3 zip >/dev/null
@@ -45,7 +66,11 @@ jobs:
       - name: Package
         id: package
         run: |
-          md5=$(scripts/package.sh | tail -n 1)
+          out=$(scripts/package.sh)
+          md5=$(printf '%s\n' "$out" | tail -n 1)
+          if ! printf '%s\n' "$md5" | grep -Eqx '[0-9a-f]{32}'; then
+            echo "::error::package.sh printed no MD5"; exit 1
+          fi
           echo "md5=$md5" >> "$GITHUB_OUTPUT"
           ls -l dist
 
@@ -53,22 +78,38 @@ jobs:
         env:
           API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
           TOKEN: ${{ github.token }}
-        run: scripts/publish.sh
+        run: /tmp/release/scripts/publish.sh
 
-      # The manifest on main, which Jellyfin's plugin catalog reads (README, Install).
-      - name: Add the version to the manifest
+  # The version for the manifest on main, which Jellyfin's plugin catalog reads (README,
+  # Install), as a pull request: main is protected.
+  manifest:
+    needs: release
+    runs-on: docker
+    container: docker.io/library/python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out the tag
+        run: |
+          apt-get update -qq && apt-get install -y -qq git >/dev/null
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" "${{ github.sha }}"
+          git checkout -q "refs/tags/$TAG"
+          mkdir -p /tmp/release && git archive "${{ github.sha }}" scripts | tar -x -C /tmp/release
+
+      - name: Propose the version for the manifest
         env:
-          MD5: ${{ steps.package.outputs.md5 }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+          MD5: ${{ needs.release.outputs.md5 }}
         run: |
           version=${TAG#v}
           url="${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/jellyfin-streamhub_$version.zip"
-          notes=$(awk -v v="$version" '/^## / { if (found) exit; h = $2; sub(/^v/, "", h); if (h == v) { found = 1; next } } found' CHANGELOG.md || true)
-          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
-          git -c http.extraHeader="Authorization: Basic $auth" fetch -q origin main
-          git checkout -q -B main FETCH_HEAD
-          scripts/manifest.py manifest.json "$version" "$url" "$MD5" "$notes"
-          git -c user.name="Release workflow" -c user.email="release-workflow@noreply.invalid" commit -q -am "chore(release): $TAG in the plugin manifest"
-          git -c http.extraHeader="Authorization: Basic $auth" push -q origin main
+          notes=$(awk -v v="$version" '/^## / { if (found) exit; h = $2; gsub(/^\[|\]$/, "", h); sub(/^v/, "", h)
+            if (h == v) { found = 1; next } } found' CHANGELOG.md || true)
+          python3 /tmp/release/scripts/manifest_pr.py "$version" "$url" "$MD5" "$notes"
 
   image:
     needs: release
@@ -76,6 +117,7 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      REPLACE: ${{ format('{0}', inputs.replace) }}
     steps:
       - name: Check out the tag
         run: |
@@ -93,14 +135,31 @@ jobs:
         run: |
           image="${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY_OWNER,,}/streamhub-tv-bridge"
           version=${TAG#v}
+          # A version already in the registry is kept (a deployment runs it), unless replace; a
+          # lookup that fails otherwise stops the run.
+          if inspect=$(docker manifest inspect "$image:$version" 2>&1); then
+            if [ "$REPLACE" != true ]; then
+              echo "$image:$version is in the registry already: kept (replace replaces it)"
+              exit 0
+            fi
+          elif ! grep -qiE 'no such manifest|manifest unknown|not found' <<< "$inspect"; then
+            echo "::error::Looking up $image:$version failed: $inspect"
+            exit 1
+          fi
+          # latest only for the newest release (not an older tag released by hand).
+          newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' \
+            | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
           docker build --pull --no-cache \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$version" \
             --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
-            -t "$image:$version" -t "$image:latest" tv-bridge
+            -t "$image:$version" tv-bridge
           docker run --rm --entrypoint python "$image:$version" -c "import pyatv, androidtvremote2"
           docker push "$image:$version"
-          docker push "$image:latest"
+          if [ "$version" = "$newest" ]; then
+            docker tag "$image:$version" "$image:latest"
+            docker push "$image:latest"
+          fi
 
       - name: Sign out
         if: always()

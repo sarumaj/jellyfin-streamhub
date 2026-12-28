@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Publishes dist/ as the release of $TAG through the Forgejo API ($API: the repository's API
 # URL, $TOKEN: a token that may write releases). The notes are CHANGELOG.md's section of the
-# version, else the commits since the previous tag. Run again, it replaces the files.
+# version, else the commits since the previous tag.
+#
+# Run again, it keeps the release's files: a file already there with the same content is left as
+# it is, one with other content stops the run, since deployments pin the files' checksums (and
+# the plugin's build is not byte for byte reproducible). REPLACE=true replaces such files.
 set -eu
 : "${TAG:?}" "${API:?}" "${TOKEN:?}"
 version=${TAG#v}
@@ -14,32 +18,66 @@ if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
 fi
 auth="Authorization: token $TOKEN"
 body=$(python3 -c 'import json, sys; print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.argv[2]}))' "$TAG" "$notes")
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-code=$(curl -sS -H "$auth" -o "$tmp" -w '%{http_code}' "$API/releases/tags/$TAG")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+code=$(curl -sS -H "$auth" -o "$tmp/release" -w '%{http_code}' "$API/releases/tags/$TAG")
 case "$code" in
   200)
-    id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' < "$tmp")
-    curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases/$id" >/dev/null
+    id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' < "$tmp/release")
+    curl -fsS -H "$auth" -o "$tmp/assets" "$API/releases/$id/assets"
     ;;
   404)
-    created=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases")
-    id=$(printf '%s' "$created" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+    id=""
+    echo '[]' > "$tmp/assets"
     ;;
   *)
     echo "GET $API/releases/tags/$TAG returned HTTP $code" >&2
-    cat "$tmp" >&2
+    cat "$tmp/release" >&2
     exit 1
     ;;
 esac
-assets=$(curl -fsS -H "$auth" "$API/releases/$id/assets")
+# Each file's existing assets: "<id> <download URL>" per line.
+existing() {
+  python3 -c 'import json, sys
+for a in json.load(open(sys.argv[1])):
+    if a["name"] == sys.argv[2]:
+        print(a["id"], a["browser_download_url"])' "$tmp/assets" "$1"
+}
+# First every file's check, then the release's notes and the uploads: a file that differs stops
+# the run before anything of the release changed.
+upload=""
 for file in dist/*; do
   name=$(basename "$file")
-  old=$(printf '%s' "$assets" | python3 -c 'import json, sys
-print(" ".join(str(a["id"]) for a in json.load(sys.stdin) if a["name"] == sys.argv[1]))' "$name")
-  for asset in $old; do
-    curl -fsS -X DELETE -H "$auth" "$API/releases/$id/assets/$asset"
+  found=$(existing "$name")
+  if [ -z "$found" ]; then
+    upload="$upload $name"
+    continue
+  fi
+  same=true
+  for url in $(printf '%s\n' "$found" | cut -d' ' -f2); do
+    curl -fsSL -H "$auth" -o "$tmp/old" "$url"
+    cmp -s "$tmp/old" "$file" || same=false
   done
-  curl -fsS -H "$auth" -F "attachment=@$file" "$API/releases/$id/assets?name=$name" >/dev/null
+  if [ "$same" = true ]; then
+    echo "kept $name: the release has it already, the same"
+  elif [ "${REPLACE:-}" = true ]; then
+    upload="$upload $name"
+  else
+    echo "::error::The release $TAG has $name already, with other content: a deployment may pin its checksum. Release a new version, or run the release workflow by hand with replace (then update the pinned checksums)." >&2
+    exit 1
+  fi
+done
+if [ -n "$id" ]; then
+  curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases/$id" >/dev/null
+else
+  created=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$body" "$API/releases")
+  id=$(printf '%s' "$created" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+fi
+for name in $upload; do
+  for asset in $(existing "$name" | cut -d' ' -f1); do
+    curl -fsS -X DELETE -H "$auth" "$API/releases/$id/assets/$asset"
+    echo "removed the old $name"
+  done
+  curl -fsS -H "$auth" -F "attachment=@dist/$name" "$API/releases/$id/assets?name=$name" >/dev/null
   echo "uploaded $name"
 done
