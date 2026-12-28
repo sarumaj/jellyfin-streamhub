@@ -136,10 +136,14 @@ def propose(request: Request, meta: dict, version: str, url: str, md5: str, chan
         call(request, "PUT", f"/contents/{FILE}", {**body, "branch": BRANCH, "sha": branch[1]})
         call(request, "PATCH", f"/pulls/{pull['number']}", {"title": title})
         return f"added {version} to pull request #{pull['number']}"
+    # The branch first, then the file on it: Forgejo's contents API checks the protection of the
+    # branch it starts from, so a commit "from main to a new branch" is refused (403) where main
+    # takes pushes from its allowlist only, as here.
+    call(request, "POST", "/branches", {"new_branch_name": BRANCH, "old_ref_name": "main"})
     if main_sha is None:
-        call(request, "POST", f"/contents/{FILE}", {**body, "branch": "main", "new_branch": BRANCH})
+        call(request, "POST", f"/contents/{FILE}", {**body, "branch": BRANCH})
     else:
-        call(request, "PUT", f"/contents/{FILE}", {**body, "branch": "main", "new_branch": BRANCH, "sha": main_sha})
+        call(request, "PUT", f"/contents/{FILE}", {**body, "branch": BRANCH, "sha": main_sha})
     created = call(request, "POST", "/pulls", {
         "base": "main",
         "head": BRANCH,

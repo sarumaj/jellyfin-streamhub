@@ -215,6 +215,7 @@ class Repository:
             self.files["main"] = json.dumps(main)
         self.pulls: list[dict] = []
         self.calls: list[str] = []
+        self.branches: set[str] = {"main"}
 
     def request(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
         self.calls.append(f"{method} {path}")
@@ -224,8 +225,18 @@ class Repository:
             if ref not in self.files:
                 return 404, None
             content = self.files[ref]
-            return 200, {"content": base64.b64encode(content.encode()).decode(), "sha": f"sha-{ref}-{hash(content)}"}
+            return 200, {"content": base64.b64encode(content.encode()).decode(), "sha": f"sha-{hash(content)}"}
+        if method == "POST" and url.path == "/branches":
+            if body["new_branch_name"] in self.branches:
+                return 409, None
+            self.branches.add(body["new_branch_name"])
+            if body["old_ref_name"] in self.files:
+                self.files[body["new_branch_name"]] = self.files[body["old_ref_name"]]
+            return 201, {}
         if method in ("PUT", "POST") and url.path == "/contents/manifest.json":
+            # main is protected (a push allowlist): the API refuses any commit that starts from it.
+            if body["branch"] == "main":
+                return 403, None
             content = base64.b64decode(body["content"]).decode()
             if "new_branch" in body:
                 if body["new_branch"] in self.files:
@@ -235,12 +246,13 @@ class Repository:
                 target = body["branch"]
             if method == "PUT":
                 old = self.files.get(body["branch"])
-                if old is None or body.get("sha") != f"sha-{body['branch']}-{hash(old)}":
+                if old is None or body.get("sha") != f"sha-{hash(old)}":
                     return 409, None
             self.files[target] = content
             return 201, {}
         if method == "DELETE" and url.path == f"/branches/{manifest_pr.BRANCH}":
-            del self.files[manifest_pr.BRANCH]
+            self.files.pop(manifest_pr.BRANCH, None)
+            self.branches.discard(manifest_pr.BRANCH)
             return 204, None
         if method == "GET" and url.path == "/pulls":
             page = int(parse_qs(url.query)["page"][0])
