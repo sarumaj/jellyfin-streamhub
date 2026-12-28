@@ -2,7 +2,8 @@
 # last one) or by hand: the plugin's zip and tv-bridge's archive as the release's files, its
 # version for manifest.json on main (the plugin repository Jellyfin installs from) as a pull
 # request, and tv-bridge's image in the registry. main is protected: the workflow never pushes
-# to it.
+# to it. The files are reproducible (package.sh): a run again builds the same bytes and keeps
+# them.
 #
 # By hand (workflow_dispatch from main), the tag's code is built and released with main's
 # scripts. A release's files and image that exist already are kept; files with other content
@@ -81,7 +82,9 @@ jobs:
         run: /tmp/release/scripts/publish.sh
 
   # The version for the manifest on main, which Jellyfin's plugin catalog reads (README,
-  # Install), as a pull request: main is protected.
+  # Install), as a pull request: main is protected. manifest_pr.py pushes the branch of the pull
+  # request with git (Forgejo's branch and contents API refuse the Actions token's writes) from
+  # this checkout, whose origin is the repository.
   manifest:
     needs: release
     runs-on: docker

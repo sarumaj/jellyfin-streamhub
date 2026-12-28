@@ -163,13 +163,15 @@ secret `PACKAGES_TOKEN`, a token that may write packages).
 main is protected, so the workflow does not push to it: it adds the version with the zip's MD5
 to `manifest.json` in a pull request from the branch `release-manifest`
 (*chore(release): vX.Y.Z in the plugin manifest*), which a further release joins while it is
-open. Jellyfin's plugin catalog offers a new version once that pull request is merged.
+open. The workflow pushes that branch with git and its own token; it needs no other secret.
+Jellyfin's plugin catalog offers a new version once that pull request is merged.
 
-A release's files and image are never replaced silently: deployments pin their checksums, and
-the plugin's build is not byte for byte reproducible. Run again (by hand: *Run workflow* with the
-tag, which builds the tag with main's scripts), the workflow keeps the files that are the same
-and the image that is there, and stops at a file with other content. *replace* replaces them;
-then update the pinned checksums.
+The release's files are reproducible: the same tag builds the same bytes (a deterministic build
+with mapped paths, the tag's commit time in `meta.json` and the zip). A release's files and
+image are never replaced silently, since deployments pin their checksums. Run again (by hand:
+*Run workflow* with the tag), the workflow keeps the files that are the same and the image that
+is there, and stops at a file with other content. *replace* replaces them; then update the
+pinned checksums.
 
 ## Data and responsibility
 

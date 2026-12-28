@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests of the release's scripts: publish.sh against a stand-in of Forgejo's release API (a
 release's files are kept, not silently replaced), manifest.py's entries, and manifest_pr.py's
-pull request of the manifest against a stand-in of the contents and pull request API."""
+pull request of the manifest against a Git remote (a bare repository) and a stand-in of the pull
+request API."""
 
 import base64
 import email.parser
@@ -206,59 +207,54 @@ class ManifestTest(unittest.TestCase):
                          [("1.0.0.0", "c" * 32), ("1.1.0.0", "b" * 32)])
 
 
+def git(cwd: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Owner", "GIT_AUTHOR_EMAIL": "owner@example.org",
+           "GIT_COMMITTER_NAME": "Owner", "GIT_COMMITTER_EMAIL": "owner@example.org"}
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
 class Repository:
-    """Forgejo's contents, branch and pull request API of one repository, in memory."""
+    """One repository: its Git remote (a bare repository, which takes pushes to any branch but
+    main, as Forgejo's protection of main does for the Actions token), the release workflow's
+    checkout of it, and Forgejo's pull request API, in memory."""
 
     def __init__(self, main: list[dict] | None) -> None:
-        self.files: dict[str, str] = {}
+        self.dir = Path(tempfile.mkdtemp())
+        self.origin = self.dir / "origin.git"
+        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        seed = self.dir / "seed"
+        git(self.dir, "init", "-q", "-b", "main", str(seed))
+        (seed / "README.md").write_text("# a plugin\n")
         if main is not None:
-            self.files["main"] = json.dumps(main)
+            (seed / "manifest.json").write_text(json.dumps(main, indent=2) + "\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", "the plugin")
+        git(seed, "push", "-q", str(self.origin), "main")
+        # main is protected from here on: the hook refuses any push to it.
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nwhile read old new ref; do [ \"$ref\" != refs/heads/main ] || exit 1; done\n")
+        hook.chmod(0o755)
+        # The release workflow's checkout: the tag's commit, with origin and nothing else fetched.
+        self.work = self.dir / "work"
+        git(self.dir, "init", "-q", str(self.work))
+        git(self.work, "remote", "add", "origin", str(self.origin))
+        git(self.work, "fetch", "-q", "origin", "main")
+        git(self.work, "checkout", "-q", "FETCH_HEAD")
+        self.git = manifest_pr.git_runner("secret", str(self.work))
         self.pulls: list[dict] = []
         self.calls: list[str] = []
-        self.branches: set[str] = {"main"}
 
     def request(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
         self.calls.append(f"{method} {path}")
         url = urlparse(path)
-        if method == "GET" and url.path == "/contents/manifest.json":
-            ref = parse_qs(url.query)["ref"][0]
-            if ref not in self.files:
-                return 404, None
-            content = self.files[ref]
-            return 200, {"content": base64.b64encode(content.encode()).decode(), "sha": f"sha-{hash(content)}"}
-        if method == "POST" and url.path == "/branches":
-            if body["new_branch_name"] in self.branches:
-                return 409, None
-            self.branches.add(body["new_branch_name"])
-            if body["old_ref_name"] in self.files:
-                self.files[body["new_branch_name"]] = self.files[body["old_ref_name"]]
-            return 201, {}
-        if method in ("PUT", "POST") and url.path == "/contents/manifest.json":
-            # main is protected (a push allowlist): the API refuses any commit that starts from it.
-            if body["branch"] == "main":
-                return 403, None
-            content = base64.b64decode(body["content"]).decode()
-            if "new_branch" in body:
-                if body["new_branch"] in self.files:
-                    return 422, None
-                target = body["new_branch"]
-            else:
-                target = body["branch"]
-            if method == "PUT":
-                old = self.files.get(body["branch"])
-                if old is None or body.get("sha") != f"sha-{hash(old)}":
-                    return 409, None
-            self.files[target] = content
-            return 201, {}
-        if method == "DELETE" and url.path == f"/branches/{manifest_pr.BRANCH}":
-            self.files.pop(manifest_pr.BRANCH, None)
-            self.branches.discard(manifest_pr.BRANCH)
-            return 204, None
         if method == "GET" and url.path == "/pulls":
             page = int(parse_qs(url.query)["page"][0])
             open_ = [p for p in self.pulls if p["state"] == "open"]
             return 200, open_[(page - 1) * 50:page * 50]
         if method == "POST" and url.path == "/pulls":
+            if not self.commit(body["head"]):
+                return 422, None
             if any(p["state"] == "open" and p["head"] == {"ref": body["head"], "repo_id": 1} for p in self.pulls):
                 return 409, None
             pull = {"number": len(self.pulls) + 1, "state": "open", "title": body["title"],
@@ -271,8 +267,12 @@ class Repository:
             return 200, pull
         return 404, None
 
+    def commit(self, branch: str) -> str:
+        """The branch's commit on origin, empty without the branch."""
+        return git(self.origin, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
+
     def manifest(self, ref: str) -> list[dict]:
-        return json.loads(self.files[ref])
+        return json.loads(git(self.origin, "show", f"refs/heads/{ref}:manifest.json"))
 
     def versions(self, ref: str) -> list[tuple[str, str]]:
         return [(v["version"], v["checksum"]) for v in manifest_pr.versions(self.manifest(ref), GUID)]
@@ -280,12 +280,13 @@ class Repository:
     def merge(self) -> None:
         """The owner merges the open pull request (the branch stays)."""
         pull = next(p for p in self.pulls if p["state"] == "open")
-        self.files["main"] = self.files[pull["head"]["ref"]]
+        git(self.origin, "update-ref", "refs/heads/main", self.commit(pull["head"]["ref"]))
         pull["state"] = "closed"
 
 
 def propose(repo: Repository, version: str, md5: str) -> str:
-    return manifest_pr.propose(repo.request, META, version, url(version), md5, "notes", "2026-12-28T00:00:00Z")
+    return manifest_pr.propose(repo.request, repo.git, META, version, url(version), md5, "notes",
+                               "2026-12-28T00:00:00Z")
 
 
 class ManifestPullRequestTest(unittest.TestCase):
@@ -293,25 +294,39 @@ class ManifestPullRequestTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.repo = Repository(manifest.update([], META, "0.1.0", url("0.1.0"), "0" * 32, "", "t0"))
+        self.addCleanup(shutil.rmtree, self.repo.dir)
 
     def test_a_release_opens_a_pull_request_and_never_writes_main(self) -> None:
-        main = self.repo.files["main"]
+        main = self.repo.commit("main")
+        head = git(self.repo.work, "rev-parse", "HEAD")
         self.assertEqual(propose(self.repo, "0.2.0", "a" * 32), "opened pull request #1 with 0.2.0")
-        self.assertEqual(self.repo.files["main"], main)
+        self.assertEqual(self.repo.commit("main"), main)
         self.assertEqual(self.repo.versions(manifest_pr.BRANCH), [("0.2.0.0", "a" * 32), ("0.1.0.0", "0" * 32)])
         self.assertEqual(self.repo.pulls[0]["title"], "chore(release): v0.2.0 in the plugin manifest")
+        # One commit on main, of the release workflow, that changes the manifest only.
+        branch = self.repo.commit(manifest_pr.BRANCH)
+        self.assertEqual(git(self.repo.origin, "rev-parse", f"{branch}^"), main)
+        self.assertEqual(git(self.repo.origin, "diff", "--name-only", main, branch), "manifest.json")
+        self.assertEqual(git(self.repo.origin, "log", "-1", "--format=%an <%ae>|%s", branch),
+                         "Release workflow <release-workflow@noreply.invalid>|"
+                         "chore(release): v0.2.0 in the plugin manifest")
+        # The checkout stays as it was.
+        self.assertEqual(git(self.repo.work, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.repo.work, "status", "--porcelain"), "")
 
     def test_run_again_changes_nothing(self) -> None:
         propose(self.repo, "0.2.0", "a" * 32)
-        branch = self.repo.files[manifest_pr.BRANCH]
+        branch = self.repo.commit(manifest_pr.BRANCH)
         self.assertEqual(propose(self.repo, "0.2.0", "a" * 32), "pull request #1 has 0.2.0 already")
-        self.assertEqual(self.repo.files[manifest_pr.BRANCH], branch)
+        self.assertEqual(self.repo.commit(manifest_pr.BRANCH), branch)
         self.assertEqual(len(self.repo.pulls), 1)
 
     def test_a_replaced_file_updates_the_open_pull_request(self) -> None:
         propose(self.repo, "0.2.0", "a" * 32)
+        first = self.repo.commit(manifest_pr.BRANCH)
         self.assertEqual(propose(self.repo, "0.2.0", "b" * 32), "added 0.2.0 to pull request #1")
         self.assertEqual(self.repo.versions(manifest_pr.BRANCH), [("0.2.0.0", "b" * 32), ("0.1.0.0", "0" * 32)])
+        self.assertEqual(git(self.repo.origin, "rev-parse", f"{self.repo.commit(manifest_pr.BRANCH)}^"), first)
 
     def test_a_further_release_joins_the_open_pull_request(self) -> None:
         propose(self.repo, "0.2.0", "a" * 32)
@@ -324,11 +339,19 @@ class ManifestPullRequestTest(unittest.TestCase):
         propose(self.repo, "0.2.0", "a" * 32)
         self.repo.merge()
         self.assertEqual(propose(self.repo, "0.2.0", "a" * 32), "main's manifest.json has 0.2.0 already")
-        self.assertNotIn(manifest_pr.BRANCH, self.repo.files)
+        self.assertEqual(self.repo.commit(manifest_pr.BRANCH), "")
         self.assertEqual(propose(self.repo, "0.3.0", "c" * 32), "opened pull request #2 with 0.3.0")
         self.assertEqual(self.repo.versions(manifest_pr.BRANCH),
                          [("0.3.0.0", "c" * 32), ("0.2.0.0", "a" * 32), ("0.1.0.0", "0" * 32)])
         self.assertEqual(self.repo.pulls[1]["title"], "chore(release): v0.3.0 in the plugin manifest")
+
+    def test_a_branch_left_from_a_closed_pull_request_starts_again_from_main(self) -> None:
+        propose(self.repo, "0.2.0", "a" * 32)
+        self.repo.pulls[0]["state"] = "closed"
+        main = self.repo.commit("main")
+        self.assertEqual(propose(self.repo, "0.3.0", "c" * 32), "opened pull request #2 with 0.3.0")
+        self.assertEqual(self.repo.versions(manifest_pr.BRANCH), [("0.3.0.0", "c" * 32), ("0.1.0.0", "0" * 32)])
+        self.assertEqual(git(self.repo.origin, "rev-parse", f"{self.repo.commit(manifest_pr.BRANCH)}^"), main)
 
     def test_a_further_release_keeps_a_replaced_file_waiting_in_the_pull_request(self) -> None:
         propose(self.repo, "0.2.0", "a" * 32)
@@ -342,7 +365,7 @@ class ManifestPullRequestTest(unittest.TestCase):
     def test_a_waiting_version_keeps_its_own_entry(self) -> None:
         propose(self.repo, "0.2.0", "a" * 32)
         later = {**META, "targetAbi": "13.0.0.0"}
-        manifest_pr.propose(self.repo.request, later, "0.3.0", url("0.3.0"), "c" * 32, "", "t")
+        manifest_pr.propose(self.repo.request, self.repo.git, later, "0.3.0", url("0.3.0"), "c" * 32, "", "t")
         abis = [v["targetAbi"] for v in manifest_pr.versions(self.repo.manifest(manifest_pr.BRANCH), GUID)]
         self.assertEqual(abis, ["13.0.0.0", META["targetAbi"], META["targetAbi"]])
 
@@ -355,15 +378,66 @@ class ManifestPullRequestTest(unittest.TestCase):
 
     def test_without_a_manifest_on_main_the_pull_request_adds_one(self) -> None:
         repo = Repository(None)
+        self.addCleanup(shutil.rmtree, repo.dir)
         self.assertEqual(propose(repo, "0.2.0", "a" * 32), "opened pull request #1 with 0.2.0")
         self.assertEqual(repo.versions(manifest_pr.BRANCH), [("0.2.0.0", "a" * 32)])
+        self.assertEqual(git(repo.origin, "ls-tree", "--name-only", f"refs/heads/{manifest_pr.BRANCH}"),
+                         "README.md\nmanifest.json")
+
+    def test_a_branch_that_changed_meanwhile_stops_the_run_and_keeps_its_commit(self) -> None:
+        propose(self.repo, "0.2.0", "a" * 32)
+
+        def racing(args: list[str], stdin: str | None = None) -> str:
+            if args[0] == "commit-tree":
+                # Another commit reaches the branch between the run's read and its push.
+                other = git(self.repo.origin, "commit-tree", "-p", self.repo.commit(manifest_pr.BRANCH),
+                            "-m", "other", f"{self.repo.commit(manifest_pr.BRANCH)}^{{tree}}")
+                git(self.repo.origin, "update-ref", f"refs/heads/{manifest_pr.BRANCH}", other)
+            return self.repo.git(args, stdin)
+
+        with self.assertRaisesRegex(RuntimeError, "git push failed"):
+            manifest_pr.propose(self.repo.request, racing, META, "0.2.1", url("0.2.1"), "b" * 32, "", "t")
+        self.assertEqual(git(self.repo.origin, "log", "-1", "--format=%s", f"refs/heads/{manifest_pr.BRANCH}"),
+                         "other")
+
+    def test_a_refused_push_stops_the_run_before_the_pull_request(self) -> None:
+        (self.repo.origin / "hooks" / "pre-receive").write_text("#!/bin/sh\necho refused >&2\nexit 1\n")
+        with self.assertRaisesRegex(RuntimeError, "git push failed: .*refused") as raised:
+            propose(self.repo, "0.2.0", "a" * 32)
+        self.assertNotIn("secret", str(raised.exception))
+        self.assertEqual(self.repo.pulls, [])
+
+    def test_an_error_of_git_names_neither_the_token_nor_its_header(self) -> None:
+        # A failing git that prints its configured header and the token to its error output.
+        leak = "!f() { echo \"$GIT_CONFIG_VALUE_0 secret\" >&2; exit 1; }; f"
+        with self.assertRaisesRegex(RuntimeError, "git -c failed: Authorization: Basic \\*\\*\\* \\*\\*\\*$"):
+            self.repo.git(["-c", f"alias.leak={leak}", "leak"], None)
+
+    def test_an_open_pull_request_without_its_branch_stops_the_run(self) -> None:
+        propose(self.repo, "0.2.0", "a" * 32)
+        git(self.repo.origin, "update-ref", "-d", f"refs/heads/{manifest_pr.BRANCH}")
+        with self.assertRaisesRegex(RuntimeError, "pull request #1 is open, but its branch release-manifest is gone"):
+            propose(self.repo, "0.3.0", "c" * 32)
+        self.assertEqual(self.repo.commit(manifest_pr.BRANCH), "")
+
+    def test_run_again_after_a_failed_title_update_sets_the_title(self) -> None:
+        propose(self.repo, "0.2.0", "a" * 32)
+
+        def failing(method: str, path: str, body: Any = None) -> tuple[int, Any]:
+            return (500, None) if method == "PATCH" else self.repo.request(method, path, body)
+
+        with self.assertRaisesRegex(RuntimeError, "PATCH /pulls/1 returned HTTP 500"):
+            manifest_pr.propose(failing, self.repo.git, META, "0.2.1", url("0.2.1"), "b" * 32, "notes", "t")
+        self.assertEqual(self.repo.pulls[0]["title"], "chore(release): v0.2.0 in the plugin manifest")
+        self.assertEqual(propose(self.repo, "0.2.1", "b" * 32), "pull request #1 has 0.2.1 already")
+        self.assertEqual(self.repo.pulls[0]["title"], "chore(release): v0.2.1, v0.2.0 in the plugin manifest")
 
     def test_an_api_error_stops_the_run(self) -> None:
         def failing(method: str, path: str, body: Any = None) -> tuple[int, Any]:
             return (403, None) if method == "POST" and path == "/pulls" else self.repo.request(method, path, body)
 
         with self.assertRaisesRegex(RuntimeError, "POST /pulls returned HTTP 403"):
-            manifest_pr.propose(failing, META, "0.2.0", url("0.2.0"), "a" * 32, "", "t")
+            manifest_pr.propose(failing, self.repo.git, META, "0.2.0", url("0.2.0"), "a" * 32, "", "t")
 
 
 if __name__ == "__main__":

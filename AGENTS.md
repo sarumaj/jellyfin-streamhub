@@ -22,11 +22,13 @@ sidecar for the TVs.
   - `Web/streamhub.js`: the web client's script (embedded).
 - `tests/Jellyfin.Plugin.StreamHub.Tests/`: xUnit v3 (Microsoft.Testing.Platform).
 - `build/meta.json`: the plugin's metadata in its zip and the manifest; `scripts/`: the release's
-  packaging (`package.sh`), publishing (`publish.sh`: keeps a release's existing files, replaces
-  them only with `REPLACE=true`), manifest (`manifest.py`) and the manifest's pull request
-  (`manifest_pr.py`); `manifest.json`: the plugin repository Jellyfin reads, changed only through
-  the release workflow's pull requests (main is protected: CI never pushes to it).
-- `tests/scripts/`: the release scripts' tests (unittest, stand-ins of Forgejo's API).
+  packaging (`package.sh`: reproducible, the same tag gives the same bytes), publishing
+  (`publish.sh`: keeps a release's existing files, replaces them only with `REPLACE=true`),
+  manifest (`manifest.py`) and the manifest's pull request (`manifest_pr.py`, pushes its branch
+  with git); `manifest.json`: the plugin repository Jellyfin reads, changed only through the
+  release workflow's pull requests (main is protected: CI never pushes to it).
+- `tests/scripts/`: the release scripts' tests (unittest, stand-ins of Forgejo's API, a bare Git
+  remote).
 - `tv-bridge/`: the sidecar for *Play on TV* (Python: `tv_bridge.py`, its image, its packages
   in `requirements.in`, compiled by pip-compile to `requirements.txt` with hashes, unittest
   tests). It only talks to the TVs; the plugin (`Api/TvController.cs`) checks the session and
