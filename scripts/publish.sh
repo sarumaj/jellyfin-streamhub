@@ -5,8 +5,9 @@
 # version, else the commits since the previous tag.
 #
 # Run again, it keeps the release's files: a file already there with the same content is left as
-# it is, one with other content stops the run, since deployments pin the files' checksums (and
-# the plugin's build is not byte for byte reproducible). REPLACE=true replaces such files.
+# it is, one with other content stops the run, since deployments pin the files' checksums
+# (package.sh builds the same files from the same tag, so a run again keeps them). REPLACE=true
+# replaces such files.
 set -eu
 : "${TAG:?}" "${API:?}" "${TOKEN:?}"
 version=${TAG#v}
