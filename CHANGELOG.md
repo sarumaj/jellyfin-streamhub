@@ -4,7 +4,15 @@ All notable changes to this project are documented in this file. The release bot
 version's section from the commits (Conventional Commits) and the hand-written Unreleased
 section.
 
+<!-- markdownlint-disable MD013 -->
+
 ## Unreleased
+
+## 0.7.5 - 2026-12-28
+
+### Dependencies
+
+- update all patch dependencies
 
 ## 0.7.4 - 2026-12-21
 
