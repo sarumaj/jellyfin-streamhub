@@ -3,9 +3,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using Jellyfin.Data;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Feeds;
 using Jellyfin.Plugin.StreamHub.Mediathek;
+using Jellyfin.Plugin.StreamHub.Sharing;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -13,7 +15,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.StreamHub.Api;
 
-/// <summary>Saving a feed's video into the library: whether it is one, and its download.</summary>
+/// <summary>Saving a feed's video or a share link's program into the library: whether it is one, and its download.</summary>
 [ApiController]
 [Route("StreamHub/Feeds")]
 [Authorize]
@@ -22,32 +24,36 @@ public class FeedsController : ControllerBase
     private readonly ILibraryManager _library;
     private readonly IUserManager _users;
     private readonly MediathekDownloads _queue;
+    private readonly ShareLinkService _links;
 
     /// <summary>Initializes a new instance of the <see cref="FeedsController"/> class.</summary>
     /// <param name="library">Jellyfin's library.</param>
     /// <param name="users">Jellyfin's users.</param>
     /// <param name="queue">The downloads.</param>
-    public FeedsController(ILibraryManager library, IUserManager users, MediathekDownloads queue)
+    /// <param name="links">The share links.</param>
+    public FeedsController(ILibraryManager library, IUserManager users, MediathekDownloads queue, ShareLinkService links)
     {
         _library = library;
         _users = users;
         _queue = queue;
+        _links = links;
     }
 
-    /// <summary>Whether the item is a feed's video one may save, and whether it is saved or waits.</summary>
+    /// <summary>Whether the item is a feed's video or a share link's program one may save, and
+    /// whether it is saved or waits.</summary>
     /// <param name="request">The item.</param>
     /// <returns>{saved, queued}; 404 for anything else, or with saving off.</returns>
     [HttpPost("State")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<FeedSaveState> State([FromBody] TitleRequest request)
     {
-        var (save, error) = SaveOf(request);
-        if (save is null)
+        var (job, error) = JobOf(request);
+        if (job is null)
         {
             return error!;
         }
 
-        return new FeedSaveState { Saved = System.IO.File.Exists(save.Target), Queued = _queue.Queued(JobId(request.Item)) };
+        return new FeedSaveState { Saved = System.IO.File.Exists(job.Target), Queued = _queue.Queued(job.Id) };
     }
 
     /// <summary>Puts the video into the download queue (once; a saved one stays as it is).</summary>
@@ -58,39 +64,26 @@ public class FeedsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult Save([FromBody] TitleRequest request)
     {
-        var (save, error) = SaveOf(request);
-        if (save is null)
+        var (job, error) = JobOf(request);
+        if (job is null)
         {
             return error!;
         }
 
-        if (System.IO.File.Exists(save.Target))
+        if (System.IO.File.Exists(job.Target))
         {
             return Ok(new { saved = true });
         }
 
-        var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        _queue.Enqueue(new MediathekJob
-        {
-            Id = JobId(request.Item),
-            Kind = "feed",
-            Name = Path.GetFileNameWithoutExtension(save.Target),
-            Video = save.Video.ToString(),
-            Target = save.Target,
-            Copies = save.Copies.ToList(),
-            Library = config.FeedSaveLibrary.Length > 0 ? config.FeedSaveLibrary : "Saved videos",
-            LibraryFolder = FeedSaves.Root(config),
-        });
+        _queue.Enqueue(job);
         return Accepted(new { queued = true });
     }
 
-    private static string JobId(Guid item) => "feed:" + item.ToString("N");
-
-    private (FeedSave? Save, ActionResult? Error) SaveOf(TitleRequest request)
+    private (MediathekJob? Job, ActionResult? Error) JobOf(TitleRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        if (!config.FeedSaving)
+        if (!config.FeedSaving && !config.ShareLinkSaving)
         {
             return (null, NotFound("Saving is off."));
         }
@@ -104,8 +97,41 @@ public class FeedsController : ControllerBase
             return (null, NotFound("No such video."));
         }
 
-        var save = FeedSaves.Of(config, item.Path);
-        return save is null ? (null, NotFound("Not a feed's video.")) : (save, null);
+        if (config.FeedSaving && FeedSaves.Of(config, item.Path) is { } save)
+        {
+            return (new MediathekJob
+            {
+                Id = "feed:" + request.Item.ToString("N"),
+                Kind = "feed",
+                Name = Path.GetFileNameWithoutExtension(save.Target),
+                Video = save.Video.ToString(),
+                Target = save.Target,
+                Copies = save.Copies.ToList(),
+                Library = config.FeedSaveLibrary.Length > 0 ? config.FeedSaveLibrary : "Saved videos",
+                LibraryFolder = FeedSaves.Root(config),
+            }, null);
+        }
+
+        // A share link's program, for those Jellyfin lets download, while its link works and the
+        // site allows downloading it. The job
+        // fetches the plugin's play address, which leads to a freshly signed one.
+        if (config.ShareLinkSaving && user.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableContentDownloading)
+            && _links.SaveOf(config, item.Path) is { } shared)
+        {
+            return (new MediathekJob
+            {
+                Id = "shared:" + shared.Link.Id + ":" + shared.Program.Key,
+                Kind = "feed",
+                Name = Path.GetFileNameWithoutExtension(shared.Target),
+                Video = shared.Video.ToString(),
+                Target = shared.Target,
+                Copies = shared.Copies.ToList(),
+                Library = config.ShareLinkSaveLibrary.Length > 0 ? config.ShareLinkSaveLibrary : "Saved shared programs",
+                LibraryFolder = ShareLinkService.SaveRoot(config),
+            }, null);
+        }
+
+        return (null, NotFound("Not a video one may save."));
     }
 }
 

@@ -13,6 +13,15 @@ namespace Jellyfin.Plugin.StreamHub.Api;
 [Route("StreamHub")]
 public class StreamHubController : ControllerBase
 {
+    private readonly Sharing.ShareLinkService _links;
+
+    /// <summary>Initializes a new instance of the <see cref="StreamHubController"/> class.</summary>
+    /// <param name="links">The share links (whether any are in use).</param>
+    public StreamHubController(Sharing.ShareLinkService links)
+    {
+        _links = links;
+    }
+
     /// <summary>The provider id of a catalog title: its provider's key.</summary>
     public const string ProviderIdKey = "StreamHub";
 
@@ -44,11 +53,9 @@ public class StreamHubController : ControllerBase
     [Authorize]
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-#pragma warning disable CA1822 // an action is an instance method, for MVC to route it
     public ActionResult<ScriptSettings> Settings()
-#pragma warning restore CA1822
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        return ScriptSettings.From(config);
+        return ScriptSettings.From(config, _links.Active(config).Count > 0);
     }
 }

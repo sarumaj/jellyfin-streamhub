@@ -39,6 +39,10 @@ public class FeedItem
     [JsonPropertyName("published")]
     public string Published { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets its length in seconds; 0: unknown (Jellyfin finds it on playing).</summary>
+    [JsonPropertyName("duration")]
+    public int Duration { get; set; }
+
     /// <summary>Gets or sets its picture's address (JPEG or PNG); empty: Jellyfin makes one.</summary>
     [JsonPropertyName("image")]
     public string Image { get; set; } = string.Empty;

@@ -38,6 +38,9 @@ from the German Mediathek work; releases come from the release bot ([Releases](#
   feed in StreamHub's format ([Feeds](#feeds)), each feed in a library of its own. Jellyfin plays
   them itself, with their subtitles. Where enabled, *Save to the library* downloads one into a
   library of saved videos, where it stays when the feed drops it.
+- **Share links** (optional): the programs a share link with an access code opens (supported: JW
+  Stream's), in a library while the link works ([Share links](#share-links)); a program can be
+  saved into a library of its own, where it stays after the link expires.
 
 Nothing of the providers' streams passes through Jellyfin: their copy protection lets only their
 own players play them. StreamHub never touches a stream.
@@ -99,6 +102,7 @@ kept in `catalog-runs.json` in the plugin's data folder; an error is kept withou
 | Mediathek            | whether ARD and ZDF videos can be saved, and into which folder                        |
 | Feeds                | each feed's key, library and source (a file or an http(s) address)                    |
 | Feed saving          | whether a feed's video can be saved, into which folder and library                    |
+| Share links          | the links (label, best quality), their library, saving and its folder and library     |
 
 A provider names its TMDB ids, the kinds of offer that count (subscription, free, with ads), its
 title pages (`{id}`: its own id, which Wikidata's property gives) and its search (`{title}`),
@@ -136,7 +140,8 @@ that cannot be read keeps its library as it was, and the task reports the failur
 
 - `id`: unique and lasting within the feed; `title` and `video` (http or https) are required.
 - `collection`: the folders it is in, `/` between them; empty: the library's top.
-- `published`: a date (`YYYY-MM-DD`; a longer ISO time is cut).
+- `published`: a date (`YYYY-MM-DD`; a longer ISO time is cut); `duration`: its length in
+  seconds (optional).
 - `image`: a JPEG or PNG; `subtitles`: WebVTT, SubRip or TTML/EBU-TT-D (converted to SubRip) by
   language code. Both are fetched once.
 
@@ -149,6 +154,50 @@ when the feed drops the video; the page then says *Saved in the library*.
 
 Check the source's terms before writing a feed for it: StreamHub only plays what the feed lists,
 and saves what someone chooses.
+
+## Share links
+
+A share link opens a set of programs with an access code; the one kind StreamHub knows is JW
+Stream's (`https://stream.jw.org/XXXX-XXXX-XXXX-XXXX`). Off until an administrator adds a link.
+
+- **Settings** (*Share links*): any number of links, each with a label (its folder in the
+  library) and the best quality to play and save (default 720p). A new link is checked on save:
+  its form, and whether its code logs in. The page never shows a code again; a row keeps its
+  code until it is removed or a new link is entered in it.
+- **The library** (*Shared programs*, home videos, made by the plugin): a folder per link, a
+  video per program with its title (built from the program's metadata), date, length and
+  chapters (in the description), subtitles where the site has any. The task *Sync the share
+  links* keeps it: at Jellyfin's start, every six hours, and when the links change.
+- **Playing:** each play gets a freshly signed MP4 address from the site (byte ranges, so seeking
+  works). A program's `.strm` file holds the plugin's own address on the server
+  (`/StreamHub/Shared/Play/…`, signed with the plugin's key), which redirects to it; the
+  PlaybackInfo the apps read gets the signed address in its place.
+- **Expiry:** a link whose code no longer logs in is marked on the settings page with the time it
+  started failing, and its programs leave the library. A link that fails otherwise (the site
+  down, an unexpected answer, a provisioned file that cannot be read) keeps its programs and is
+  marked too.
+- **Saving** (setting *Let people save a program*, on by default): *Save to the library* on a
+  program the site allows downloading, for people Jellyfin allows downloads, while its link
+  works, downloads it in the background (the Mediathek's queue) into *Saved shared programs*
+  (`<folder>/<label>/<program>/…`), where it stays.
+
+**Provisioning:** where a deployment manages the links, it writes them to a JSON file and names
+it in the environment variable `STREAMHUB_SHARE_LINKS_FILE`. The file then replaces the settings'
+list (the page shows its links read-only); it is read at each sync, so a change applies with the
+next sync (Jellyfin's start, the six-hourly run, or *Sync the share links* run by hand):
+
+```json
+{"links": [{"url": "https://stream.jw.org/XXXX-XXXX-XXXX-XXXX", "label": "Talks", "maxHeight": 720}]}
+```
+
+**Privacy:** the codes are credentials. They are kept in the plugin's settings file (or the
+provisioned file), sent only to the site, and never logged, shown again or given to the web
+client; the links are named by their label and an id derived from the code with the plugin's own
+key (`share-links.key` in its data folder). Requests go to the site one at a time under the
+plugin's own user agent, with a pause between them and growing waits after errors; the listings
+are kept between syncs, a signed address is reused while it holds. No telemetry.
+
+Use a share link only as its owner allows.
 
 ## Releases
 
