@@ -250,6 +250,7 @@ public sealed class ShareLinkTests : IDisposable
             new() { NewUrl = "5555-6666-7777-8888", Label = "New" },
             new() { Id = "0000000000000000", Label = "Unknown id, no link" },
             new() { Label = "Empty row" },
+            new() { NewUrl = "https://stream.jw.org/" + ShareSiteStand.Code, Label = "The same link again" },
         };
 
         var merged = ShareLinks.Merge(incoming, current, key);
@@ -375,6 +376,7 @@ public sealed class ShareLinkTests : IDisposable
         Assert.DoesNotContain(ShareSiteStand.Code, strm, StringComparison.Ordinal);
         var nfo = File.ReadAllText(Path.Combine(TalkFolder, "2026-10-31 Why the Sky Is Blue – Alex Example (42).nfo"));
         Assert.Contains("<runtime>30</runtime>", nfo, StringComparison.Ordinal);
+        Assert.Contains("<durationinseconds>1800</durationinseconds>", nfo, StringComparison.Ordinal);
         Assert.Contains("<premiered>2026-10-31</premiered>", nfo, StringComparison.Ordinal);
         Assert.Contains("10:00 Part two", nfo, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(TalkFolder, "folder.jpg")));
@@ -515,7 +517,82 @@ public sealed class ShareLinkTests : IDisposable
 
         Assert.False(Directory.Exists(LinkFolder));
         Assert.Empty(_service.Status(_config).Links);
+
+        // Jellyfin skips the scan of an empty library folder, which would keep the programs: a
+        // hidden file keeps it from being empty.
+        var root = Path.Combine(_root, "catalog", "shared");
+        Assert.Equal(new[] { ShareLinkService.RootMarker }, Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName));
     }
+
+    [Fact]
+    public async Task TheLastExpiredLinkLeavesTheLibrarysFolderNotEmpty()
+    {
+        await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
+        _site.Valid.Clear();
+        _site.DropSessions();
+
+        await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
+
+        Assert.False(Directory.Exists(LinkFolder));
+        Assert.True(File.Exists(Path.Combine(_root, "catalog", "shared", ShareLinkService.RootMarker)));
+    }
+
+    [Theory]
+    [InlineData(200, "https://cdn.example.org/v.mp4?Signature=s", 302)]
+    [InlineData(206, "https://cdn.example.org/v.mp4?Signature=s", 302)]
+    [InlineData(200, null, 404)]
+    [InlineData(206, null, 404)]
+    [InlineData(401, "https://cdn.example.org/v.mp4?Signature=s", 401)]
+    [InlineData(403, "https://cdn.example.org/v.mp4?Signature=s", 403)]
+    public async Task JellyfinsDownloadNeverHandsOutTheStrm(int jellyfin, string? signed, int expected)
+    {
+        const string Strm = Server + ShareLinkService.PlayPrefix + "0123456789abcdef/k?t=0123456789abcdef0123456789abcdef";
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.Headers.Range = "bytes=0-";
+        var body = new MemoryStream();
+        context.Response.Body = body;
+        string? rangeSeen = "unset";
+
+        await SharedPlayback.GuardDownloadAsync(
+            context,
+            async () =>
+            {
+                rangeSeen = context.Request.Headers.Range.ToString();
+                context.Response.StatusCode = jellyfin;
+                await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(jellyfin < 300 ? Strm : "refused"));
+            },
+            file => Task.FromResult<(bool, Uri?)>((file.Contains(ShareLinkService.PlayPrefix, StringComparison.Ordinal), signed is null ? null : new Uri(signed))));
+
+        Assert.Equal(string.Empty, rangeSeen);
+        Assert.Equal(expected, context.Response.StatusCode);
+        Assert.DoesNotContain("?t=", Encoding.UTF8.GetString(body.ToArray()), StringComparison.Ordinal);
+        Assert.Equal(expected == 302 ? signed : null, context.Response.Headers.Location.ToString() is { Length: > 0 } l ? l : null);
+    }
+
+    [Fact]
+    public async Task AnotherStrmsDownloadIsLeftAsItIs()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var body = new MemoryStream();
+        context.Response.Body = body;
+
+        await SharedPlayback.GuardDownloadAsync(
+            context,
+            () => context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("https://tv.example.org/live.m3u8")).AsTask(),
+            _ => Task.FromResult<(bool, Uri?)>((false, null)));
+
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Equal("https://tv.example.org/live.m3u8", Encoding.UTF8.GetString(body.ToArray()));
+    }
+
+    [Theory]
+    [InlineData("GET", "/Items/0123456789abcdef0123456789abcdef/Download", true)]
+    [InlineData("GET", "/jellyfin/Items/01234567-89ab-cdef-0123-456789abcdef/Download", true)]
+    [InlineData("HEAD", "/Items/0123456789abcdef0123456789abcdef/Download", false)]
+    [InlineData("GET", "/Items/0123456789abcdef0123456789abcdef/PlaybackInfo", false)]
+    [InlineData("GET", "/Items/not-an-id/Download", false)]
+    public void JellyfinsOwnDownloadOfAnItemIsRecognized(string method, string path, bool recognized)
+        => Assert.Equal(recognized, SharedPlayback.DownloadOf(method, path) is not null);
 
     [Fact]
     public void TheWebScriptOffersSavingWithLinksButNeverTheirCodes()

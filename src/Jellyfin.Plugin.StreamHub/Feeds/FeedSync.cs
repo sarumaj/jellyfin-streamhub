@@ -139,7 +139,10 @@ public partial class FeedSync
 
         if (item.Duration > 0)
         {
+            // Jellyfin takes neither into a video's length (only ffprobe's, which a .strm does not
+            // get): FeedRuntime reads them. The seconds (Kodi's field) for the exact length.
             movie.Add(new XElement("runtime", Math.Max(1, (int)Math.Round(item.Duration / 60.0))));
+            movie.Add(new XElement("fileinfo", new XElement("streamdetails", new XElement("video", new XElement("durationinseconds", item.Duration)))));
         }
 
         return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), movie).Declaration + "\n" + movie + "\n";

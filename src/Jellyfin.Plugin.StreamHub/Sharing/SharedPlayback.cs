@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Builder;
@@ -85,9 +86,28 @@ public partial class SharedPlayback : IStartupFilter
     [GeneratedRegex(@"/Items/[^/]+/PlaybackInfo/?$", RegexOptions.IgnoreCase)]
     private static partial Regex PlaybackInfo();
 
+    /// <summary>The item a request for Jellyfin's own download of an item names.</summary>
+    /// <param name="method">The request's method.</param>
+    /// <param name="path">The request's path.</param>
+    /// <returns>The item's id, or null for another request.</returns>
+    internal static Guid? DownloadOf(string method, string? path)
+        => HttpMethods.IsGet(method) && path is not null && Download().Match(path) is { Success: true } match
+           && Guid.TryParse(match.Groups[1].Value, out var id)
+            ? id
+            : null;
+
+    [GeneratedRegex(@"/Items/([^/]+)/Download/?$", RegexOptions.IgnoreCase)]
+    private static partial Regex Download();
+
     private static async Task Rewrite(HttpContext context, Func<Task> next)
     {
         var config = Plugin.Instance?.Configuration;
+        if (config is not null && DownloadOf(context.Request.Method, context.Request.Path.Value) is { } item)
+        {
+            await DownloadAsync(context, next, config, item).ConfigureAwait(false);
+            return;
+        }
+
         if (config is null || !IsPlaybackInfo(context.Request.Method, context.Request.Path.Value))
         {
             await next().ConfigureAwait(false);
@@ -142,6 +162,95 @@ public partial class SharedPlayback : IStartupFilter
         context.Response.Headers.ContentLength = body.Length;
         context.Response.Headers.Remove(HeaderNames.ETag);
         await original.WriteAsync(body, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Jellyfin's own download of a share link's program would hand out its .strm file, which
+    /// holds the plugin's play address with its lasting token: every .strm item's download is
+    /// guarded, and what Jellyfin answers decides (the file as it is served, wherever it is).
+    /// </summary>
+    private static async Task DownloadAsync(HttpContext context, Func<Task> next, PluginConfiguration config, Guid id)
+    {
+        var path = context.RequestServices.GetRequiredService<ILibraryManager>().GetItemById(id)?.Path;
+        if (path is null || !path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase))
+        {
+            await next().ConfigureAwait(false);
+            return;
+        }
+
+        var links = context.RequestServices.GetRequiredService<ShareLinkService>();
+        await GuardDownloadAsync(context, next, async file =>
+        {
+            if (links.PlayOf(file.Trim()) is not { } play)
+            {
+                return (false, null);
+            }
+
+            if (!links.MaySave(config, play.Link, play.Program))
+            {
+                return (true, null);
+            }
+
+            try
+            {
+                return (true, await links.SignedAsync(config, play.Link, play.Program, context.RequestAborted).ConfigureAwait(false));
+            }
+            catch (Exception e) when (e is ShareLinkException or IOException or System.Text.Json.JsonException or System.Net.Http.HttpRequestException)
+            {
+                return (true, null);
+            }
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Lets Jellyfin answer the download of a .strm file (it checks the user and their right to
+    /// download) as a whole, never in ranges. A success with a play address of the plugin's in it
+    /// becomes a redirect to a freshly signed address where the program may be saved (saving on,
+    /// the site allows it, the link works), else 404; anything else stays as it is.
+    /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="next">Jellyfin's answer.</param>
+    /// <param name="decide">For the file's text: whether it is a program's play address, and the
+    /// signed address (null where it may not be saved).</param>
+    /// <returns>The task.</returns>
+    internal static async Task GuardDownloadAsync(HttpContext context, Func<Task> next, Func<string, Task<(bool Ours, Uri? Signed)>> decide)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        ArgumentNullException.ThrowIfNull(decide);
+        context.Request.Headers.Remove(HeaderNames.Range);
+        context.Request.Headers.Remove(HeaderNames.IfRange);
+        var original = context.Response.Body;
+        await using var buffer = new MemoryStream();
+        context.Response.Body = buffer;
+        try
+        {
+            await next().ConfigureAwait(false);
+        }
+        finally
+        {
+            context.Response.Body = original;
+        }
+
+        var (ours, address) = context.Response.StatusCode is >= 200 and <= 299
+            ? await decide(Encoding.UTF8.GetString(buffer.ToArray())).ConfigureAwait(false)
+            : (false, null);
+        if (!ours)
+        {
+            buffer.Position = 0;
+            await buffer.CopyToAsync(original, context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+
+        context.Response.Clear();
+        context.Response.Headers.CacheControl = "no-store";
+        if (address is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        context.Response.Redirect(address.ToString());
     }
 }
 
