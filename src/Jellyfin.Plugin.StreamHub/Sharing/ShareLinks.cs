@@ -27,13 +27,13 @@ public sealed record ActiveLink(string Id, string Code, string Label, string Fol
 }
 
 /// <summary>
-/// The share links: their format, ids, masking, and where they come from (the settings, or a
-/// file that a deployment writes, named by the environment variable
-/// <see cref="FileVariable"/>, which then replaces the settings' list). No Jellyfin types.
+/// The share links: their format, ids, masking, the settings page's save, and the seed file a
+/// deployment may write (named by the environment variable <see cref="FileVariable"/>), whose
+/// links are added to the settings once each. No Jellyfin types.
 /// </summary>
 public static partial class ShareLinks
 {
-    /// <summary>The environment variable naming a file of share links (JSON) that replaces the settings' list.</summary>
+    /// <summary>The environment variable naming a seed file of share links (JSON), each added to the settings once.</summary>
     public const string FileVariable = "STREAMHUB_SHARE_LINKS_FILE";
 
     /// <summary>The site of the one kind of share link known.</summary>
@@ -44,7 +44,7 @@ public static partial class ShareLinks
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
-    /// <summary>The code of a link: https://stream.jw.org/XXXX-XXXX-XXXX-XXXX or the bare code.</summary>
+    /// <summary>The code of a link: the share link as given (the site's address and its code) or the bare code.</summary>
     /// <param name="link">What was entered.</param>
     /// <returns>The code, or null for anything else.</returns>
     public static string? CodeOf(string? link)
@@ -142,7 +142,7 @@ public static partial class ShareLinks
         }
     }
 
-    /// <summary>The links from a provisioned file: a JSON list of {Url, Label, MaxHeight} (or
+    /// <summary>The links of a seed file: a JSON list of {Url, Label, MaxHeight} (or
     /// {"links": [...]}).</summary>
     /// <param name="path">The file.</param>
     /// <returns>Its links.</returns>
@@ -160,17 +160,64 @@ public static partial class ShareLinks
             .ToList();
     }
 
-    /// <summary>The links in use: the provisioned file's if one is named, else the settings'. Those
-    /// without a valid code are left out (a note says which, by position).</summary>
-    /// <param name="config">The settings.</param>
+    /// <summary>Adds a seed file's links to the settings, each once: a link whose id the settings
+    /// have seeded before is left as the settings have it (edited, or removed), a link the settings
+    /// hold already only gets its id remembered.</summary>
+    /// <param name="config">The settings (changed in place).</param>
+    /// <param name="seeds">The seed file's links.</param>
     /// <param name="key">The plugin's key.</param>
-    /// <param name="provisioned">The provisioned file's path, or null.</param>
-    /// <param name="notes">Notes about the links left out.</param>
-    /// <returns>The links, each with a unique folder.</returns>
-    public static List<ActiveLink> Active(PluginConfiguration config, byte[] key, string? provisioned, List<string>? notes = null)
+    /// <param name="notes">Notes about seeds left out.</param>
+    /// <returns>Whether the settings changed (to be saved).</returns>
+    public static bool Seed(PluginConfiguration config, IEnumerable<ShareLink> seeds, byte[] key, List<string>? notes = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var source = string.IsNullOrEmpty(provisioned) ? config.ShareLinks : ReadFile(provisioned);
+        ArgumentNullException.ThrowIfNull(seeds);
+        var known = config.ShareLinks.Select(l => CodeOf(l.Url)).OfType<string>().Select(c => IdOf(key, c)).ToHashSet(StringComparer.Ordinal);
+        var seeded = config.ShareLinkSeeds.ToHashSet(StringComparer.Ordinal);
+        var changed = false;
+        var position = 0;
+        foreach (var seed in seeds)
+        {
+            position++;
+            if (CodeOf(seed.Url) is not { } code)
+            {
+                notes?.Add(string.Create(CultureInfo.InvariantCulture, $"Seed {position}: not a share link, left out"));
+                continue;
+            }
+
+            var id = IdOf(key, code);
+            if (!seeded.Add(id))
+            {
+                continue;
+            }
+
+            config.ShareLinkSeeds.Add(id);
+            changed = true;
+            if (known.Add(id))
+            {
+                config.ShareLinks.Add(new ShareLink
+                {
+                    Id = id,
+                    Url = seed.Url.Trim(),
+                    Label = Mask(seed.Label, code).Trim(),
+                    MaxHeight = seed.MaxHeight > 0 ? seed.MaxHeight : 720,
+                });
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>The links in use: the settings'. Those without a valid code are left out (a note
+    /// says which, by position).</summary>
+    /// <param name="config">The settings.</param>
+    /// <param name="key">The plugin's key.</param>
+    /// <param name="notes">Notes about the links left out.</param>
+    /// <returns>The links, each with a unique folder.</returns>
+    public static List<ActiveLink> Active(PluginConfiguration config, byte[] key, List<string>? notes = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var source = config.ShareLinks;
         var result = new List<ActiveLink>();
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -204,6 +251,33 @@ public static partial class ShareLinks
         }
 
         return result;
+    }
+
+    /// <summary>The settings the page saves: its links merged (<see cref="Merge"/>), and the seeded
+    /// ids kept (the page may have read them before a seed was added).</summary>
+    /// <param name="incoming">The settings the page sent (changed in place).</param>
+    /// <param name="current">The settings stored now.</param>
+    /// <param name="key">The plugin's key.</param>
+    public static void MergeSettings(PluginConfiguration incoming, PluginConfiguration current, byte[] key)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        ArgumentNullException.ThrowIfNull(current);
+        var seen = incoming.ShareLinkSeeds.ToHashSet(StringComparer.Ordinal);
+        incoming.ShareLinks = Merge(incoming.ShareLinks, current.ShareLinks, key);
+
+        // Links seeded after the page read the settings: it could not show them, so its save does
+        // not remove them (a removal is a save that knew the seed).
+        var kept = incoming.ShareLinks.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var link in current.ShareLinks)
+        {
+            if (CodeOf(link.Url) is { } code && IdOf(key, code) is var id && !seen.Contains(id)
+                && current.ShareLinkSeeds.Contains(id, StringComparer.Ordinal) && kept.Add(id))
+            {
+                incoming.ShareLinks.Add(new ShareLink { Id = id, Url = link.Url, Label = link.Label, MaxHeight = link.MaxHeight });
+            }
+        }
+
+        incoming.ShareLinkSeeds = current.ShareLinkSeeds.Union(incoming.ShareLinkSeeds, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>The settings page's list on save: a new link's code replaces the old, an unchanged

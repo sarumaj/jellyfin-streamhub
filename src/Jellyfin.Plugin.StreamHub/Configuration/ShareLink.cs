@@ -7,7 +7,7 @@ namespace Jellyfin.Plugin.StreamHub.Configuration;
 
 /// <summary>
 /// A share link: an address with an access code that opens a set of programs on a video site (the
-/// one kind known: JW Stream's, https://stream.jw.org/XXXX-XXXX-XXXX-XXXX). The code is a
+/// one kind known: JW Stream's share links). The code is a
 /// credential: it is kept in the settings' file only, never sent to a browser (the settings page
 /// sees <see cref="Id"/> and the label), and never logged.
 /// </summary>

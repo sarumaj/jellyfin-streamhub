@@ -22,7 +22,7 @@ namespace Jellyfin.Plugin.StreamHub.Sharing;
 
 /// <summary>
 /// Keeps the share links' library (<see cref="ShareLinkService.SyncAsync"/>) every six hours, at
-/// Jellyfin's start and when the links change; its library (home videos: a folder per link) made
+/// Jellyfin's start and when the links change, after adding the seed file's new links; its library (home videos: a folder per link) made
 /// where missing, then Jellyfin's scan. Without links it does nothing.
 /// </summary>
 public partial class ShareLinkSyncTask : IScheduledTask
@@ -64,7 +64,24 @@ public partial class ShareLinkSyncTask : IScheduledTask
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(progress);
-        var config = (Plugin.Instance ?? throw new InvalidOperationException("StreamHub is not loaded")).Configuration;
+        var plugin = Plugin.Instance ?? throw new InvalidOperationException("StreamHub is not loaded");
+
+        // The seed file's new links first (each once: the settings page's edits and removals stay).
+        var seedNotes = new List<string>();
+        lock (Plugin.ConfigurationLock)
+        {
+            if (_links.SeedFromFile(plugin.Configuration, seedNotes))
+            {
+                plugin.SaveConfiguration();
+            }
+        }
+
+        foreach (var note in seedNotes)
+        {
+            LogNote(note);
+        }
+
+        var config = plugin.Configuration;
         var root = ShareLinkService.Root(config);
         if (_links.Active(config).Count == 0 && !Directory.Exists(root))
         {

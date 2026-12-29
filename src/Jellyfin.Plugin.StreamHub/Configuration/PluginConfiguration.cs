@@ -91,8 +91,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string FeedSaveLibrary { get; set; } = "Saved videos";
 
     /// <summary>Gets or sets the share links whose programs play from the library (README, Share
-    /// links). A file named by STREAMHUB_SHARE_LINKS_FILE replaces them.</summary>
+    /// links): the settings page edits them.</summary>
     public List<ShareLink> ShareLinks { get; set; } = new();
+
+    /// <summary>Gets or sets the ids of the links a seed file (STREAMHUB_SHARE_LINKS_FILE) added:
+    /// each is added once, so an edit or removal on the settings page stays.</summary>
+    public List<string> ShareLinkSeeds { get; set; } = new();
 
     /// <summary>Gets or sets the library of the share links' programs (home videos, made by the plugin).</summary>
     public string ShareLinksLibrary { get; set; } = "Shared programs";

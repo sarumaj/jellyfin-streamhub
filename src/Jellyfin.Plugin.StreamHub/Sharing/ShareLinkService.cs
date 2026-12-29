@@ -82,9 +82,6 @@ public class SharedLinkStatus
 /// <summary>The share links for the settings page.</summary>
 public class SharedStatus
 {
-    /// <summary>Gets or sets a value indicating whether the links come from a provisioned file (the page cannot change them).</summary>
-    public bool Provisioned { get; set; }
-
     /// <summary>Gets or sets the links.</summary>
     public List<SharedLinkStatus> Links { get; set; } = new();
 
@@ -110,30 +107,29 @@ public sealed partial class ShareLinkService : IDisposable
     private static readonly TimeSpan SignedReuse = TimeSpan.FromMinutes(45);
 
     private readonly Func<string> _data;
-    private readonly Func<string?> _provisioned;
+    private readonly Func<string?> _seedFile;
     private readonly object _lock = new();
     private readonly ConcurrentDictionary<string, SharedListing> _listings = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SignedVideo> _signed = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _expiring = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _reconcile = new(1, 1);
     private byte[]? _key;
-    private (string Path, DateTime Written, long Length, List<ShareLink> Links)? _file;
     private string? _serverUrl;
 
     /// <summary>Initializes a new instance of the <see cref="ShareLinkService"/> class.</summary>
     /// <param name="data">The plugin's data folder (its key, the listings and states).</param>
     /// <param name="client">The site's client.</param>
-    /// <param name="provisioned">The provisioned file's path, or null (read each time: a deployment may write it).</param>
-    public ShareLinkService(string data, JwStreamClient client, Func<string?> provisioned)
-        : this(() => data, client, provisioned)
+    /// <param name="seedFile">The seed file's path, or null (asked each time).</param>
+    public ShareLinkService(string data, JwStreamClient client, Func<string?> seedFile)
+        : this(() => data, client, seedFile)
     {
     }
 
-    private ShareLinkService(Func<string> data, JwStreamClient client, Func<string?> provisioned)
+    private ShareLinkService(Func<string> data, JwStreamClient client, Func<string?> seedFile)
     {
         _data = data;
         Client = client;
-        _provisioned = provisioned;
+        _seedFile = seedFile;
     }
 
     /// <summary>Gets the site's client.</summary>
@@ -151,8 +147,7 @@ public sealed partial class ShareLinkService : IDisposable
         }
     }
 
-    /// <summary>The service as Jellyfin runs it: the plugin's data folder, the provisioned file
-    /// named by <see cref="ShareLinks.FileVariable"/>, an HTTP handler without cookies or redirects.</summary>
+    /// <summary>The service as Jellyfin runs it: the plugin's data folder, the seed file named by <see cref="ShareLinks.FileVariable"/>, an HTTP handler without cookies or redirects.</summary>
     /// <returns>The service.</returns>
     public static ShareLinkService Create()
     {
@@ -188,59 +183,34 @@ public sealed partial class ShareLinkService : IDisposable
             : Path.Combine(Plugin.Instance?.DataFolderPath ?? Path.GetTempPath(), "saved-shared");
     }
 
-    /// <summary>Gets a value indicating whether the links come from a provisioned file.</summary>
-    /// <returns>Whether they do.</returns>
-    public bool Provisioned() => _provisioned() is not null;
-
-    /// <summary>The links in use (a provisioned file that cannot be read: none, noted).</summary>
+    /// <summary>The links in use: the settings'.</summary>
     /// <param name="config">The settings.</param>
     /// <param name="notes">Notes about the links left out.</param>
     /// <returns>The links.</returns>
     public List<ActiveLink> Active(PluginConfiguration config, List<string>? notes = null)
-        => ActiveOrNull(config, notes) ?? new List<ActiveLink>();
+        => ShareLinks.Active(config, Key, notes);
 
-    /// <summary>The links in use; null if the provisioned file cannot be read (noted).</summary>
-    /// <param name="config">The settings.</param>
-    /// <param name="notes">Notes about the links left out.</param>
-    /// <returns>The links, or null.</returns>
-    public List<ActiveLink>? ActiveOrNull(PluginConfiguration config, List<string>? notes = null)
+    /// <summary>Adds the seed file's new links to the settings (<see cref="ShareLinks.Seed"/>); a
+    /// file that cannot be read changes nothing (noted, without its content).</summary>
+    /// <param name="config">The settings (changed in place).</param>
+    /// <param name="notes">Notes.</param>
+    /// <returns>Whether the settings changed (to be saved).</returns>
+    public bool SeedFromFile(PluginConfiguration config, List<string>? notes = null)
     {
-        ArgumentNullException.ThrowIfNull(config);
-        var path = _provisioned();
-        if (path is null)
+        if (_seedFile() is not { } path)
         {
-            return ShareLinks.Active(config, Key, null, notes);
+            return false;
         }
 
         try
         {
-            // Read again only when the file changed (PlaybackInfo asks on every play).
-            var info = new FileInfo(path);
-            if (!info.Exists)
-            {
-                throw new FileNotFoundException();
-            }
-
-            var file = _file;
-            if (file is not { } known || known.Path != path || known.Written != info.LastWriteTimeUtc || known.Length != info.Length)
-            {
-                file = (path, info.LastWriteTimeUtc, info.Length, ShareLinks.ReadFile(path));
-                _file = file;
-            }
-
-            var copy = new PluginConfiguration();
-            copy.ShareLinks.AddRange(file.Value.Links);
-            var active = ShareLinks.Active(copy, Key, null, notes);
-
-            // A file that lists links of which none is valid is a mistake, not "no links" (which
-            // would empty the library): only an empty list means none.
-            return active.Count == 0 && file.Value.Links.Count > 0 ? null : active;
+            return ShareLinks.Seed(config, ShareLinks.ReadFile(path), Key, notes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             // The file's content may hold codes: only the kind of failure is told.
-            notes?.Add($"The provisioned share links could not be read ({e.GetType().Name})");
-            return null;
+            notes?.Add($"The seed file of share links could not be read ({e.GetType().Name})");
+            return false;
         }
     }
 
@@ -368,7 +338,7 @@ public sealed partial class ShareLinkService : IDisposable
     public SharedStatus Status(PluginConfiguration config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var status = new SharedStatus { Provisioned = Provisioned() };
+        var status = new SharedStatus();
         var states = LoadStates();
         foreach (var link in Active(config, status.Notes))
         {
@@ -393,13 +363,7 @@ public sealed partial class ShareLinkService : IDisposable
     private async Task<SharedReport> ReconcileAsync(PluginConfiguration config, string serverUrl, HttpClient assets, CancellationToken cancellationToken)
     {
         var report = new SharedReport();
-        if (ActiveOrNull(config, report.Notes) is not { } links)
-        {
-            // Not "no links": the library stays as it is until the file can be read.
-            report.Failed.Add("the provisioned file");
-            return report;
-        }
-
+        var links = Active(config, report.Notes);
         _serverUrl = serverUrl.TrimEnd('/');
         report.Links = links.Count;
         var root = Root(config);
