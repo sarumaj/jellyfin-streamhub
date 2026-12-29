@@ -36,6 +36,10 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         }
     }
 
+    /// <summary>Gets the lock of the settings' changes by the plugin itself (the page's save, the
+    /// share links' seeding), so neither works on what the other is replacing.</summary>
+    internal static object ConfigurationLock { get; } = new();
+
     /// <summary>Gets the running instance (the configuration's holder).</summary>
     public static Plugin? Instance { get; private set; }
 
@@ -56,13 +60,16 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <param name="configuration">The settings the page sent.</param>
     public override void UpdateConfiguration(BasePluginConfiguration configuration)
     {
-        if (configuration is PluginConfiguration incoming)
+        lock (ConfigurationLock)
         {
-            var key = Sharing.ShareLinks.Key(System.IO.Path.Combine(DataFolderPath, "share-links.key"));
-            incoming.ShareLinks = Sharing.ShareLinks.Merge(incoming.ShareLinks, Configuration.ShareLinks, key);
-        }
+            if (configuration is PluginConfiguration incoming)
+            {
+                var key = Sharing.ShareLinks.Key(System.IO.Path.Combine(DataFolderPath, "share-links.key"));
+                Sharing.ShareLinks.MergeSettings(incoming, Configuration, key);
+            }
 
-        base.UpdateConfiguration(configuration);
+            base.UpdateConfiguration(configuration);
+        }
     }
 
     /// <inheritdoc />

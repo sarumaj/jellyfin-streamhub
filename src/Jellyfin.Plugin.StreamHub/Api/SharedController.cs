@@ -92,7 +92,7 @@ public class SharedController : ControllerBase
         ArgumentNullException.ThrowIfNull(request);
         if (ShareLinks.CodeOf(request.Url) is not { } code)
         {
-            return new SharedCheck { Error = "Not a share link: https://" + ShareLinks.Host + "/XXXX-XXXX-XXXX-XXXX." };
+            return new SharedCheck { Error = "Not a share link: enter the share link you were given." };
         }
 
         var link = new ActiveLink(ShareLinks.IdOf(_links.Key, code), code, "check", "check", 720);

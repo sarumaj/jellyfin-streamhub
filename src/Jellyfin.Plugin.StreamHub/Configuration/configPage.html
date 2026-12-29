@@ -123,11 +123,9 @@
 
           <h3>Share links</h3>
           <div class="fieldDescription">Links with an access code that open a set of programs on a video site (supported:
-            JW Stream, https://stream.jw.org/XXXX-XXXX-XXXX-XXXX). Their programs play from a library of their own while
+            JW Stream: enter the share link you were given). Their programs play from a library of their own while
             the link works; a link that stops working is marked, and its programs leave the library (saved ones stay).
             The codes stay on the server: this page never shows them again.</div>
-          <p id="ShareLinksProvisioned" class="fieldDescription" style="display: none">These links come from the file
-            named by STREAMHUB_SHARE_LINKS_FILE: change them there (it replaces this list).</p>
           <div id="ShareLinksList"></div>
           <button is="emby-button" type="button" id="ShareLinksAdd" class="raised"><span>Add a link</span></button>
           <div class="inputContainer">
@@ -161,7 +159,7 @@
             page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
             page.querySelector('#FeedSaving').checked = config.FeedSaving;
             page.querySelector('#ShareLinkSaving').checked = config.ShareLinkSaving;
-            loadLinks(config.ShareLinks || []);
+            loadLinks(config.ShareLinks || [], config.ShareLinkSeeds || []);
             page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
             page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
             page.querySelector('#Feeds').value = JSON.stringify(config.Feeds || [], null, 2);
@@ -246,9 +244,10 @@
         // best quality and status. Text only (textContent): the errors come from the site.
         const sharedUrl = function (path) { return ApiClient.getUrl('StreamHub/Shared/' + path); };
         const linkPattern = /^(https:\/\/stream\.jw\.org\/)?[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}$/;
-        let provisioned = false;
         // Until the rows are shown, a save leaves the stored links as they are.
         let linksLoaded = false;
+        // The seeded links' ids as the rows were shown: a link seeded since is kept by the save.
+        let seenSeeds = [];
         const describe = function (status) {
           if (!status) return 'New: checked when you save.';
           const when = function (date) { return date ? new Date(date).toLocaleString() : ''; };
@@ -286,7 +285,7 @@
           const url = document.createElement('input');
           url.type = 'password';
           url.autocomplete = 'off';
-          url.placeholder = link.Id ? 'https://stream.jw.org/••••-••••-••••-•••• (unchanged)' : 'https://stream.jw.org/XXXX-XXXX-XXXX-XXXX';
+          url.placeholder = link.Id ? '•••• (unchanged)' : 'The share link you were given';
           field(row, link.Id ? 'Link (enter a new one to replace it)' : 'Link', url).classList.add('streamhub-url');
           const quality = document.createElement('select');
           [720, 540, 360, 234].forEach(function (height) {
@@ -302,30 +301,24 @@
           state.textContent = describe(status);
           if (status && status.State !== 'ok' && status.State !== 'unchecked') state.style.color = '#ff8a80';
           row.appendChild(state);
-          if (!provisioned) {
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'raised';
-            remove.setAttribute('is', 'emby-button');
-            remove.textContent = 'Remove';
-            remove.addEventListener('click', function () { row.remove(); });
-            row.appendChild(remove);
-          } else {
-            [label, url, quality].forEach(function (input) { input.disabled = true; });
-          }
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'raised';
+          remove.setAttribute('is', 'emby-button');
+          remove.textContent = 'Remove';
+          remove.addEventListener('click', function () { row.remove(); });
+          row.appendChild(remove);
           page.querySelector('#ShareLinksList').appendChild(row);
         };
-        const loadLinks = function (links) {
+        const loadLinks = function (links, seeds) {
+          seenSeeds = seeds;
           const list = page.querySelector('#ShareLinksList');
           linksLoaded = false;
           list.replaceChildren();
           ApiClient.getJSON(sharedUrl('Status')).then(function (status) {
-            provisioned = status.Provisioned;
-            page.querySelector('#ShareLinksProvisioned').style.display = provisioned ? '' : 'none';
-            page.querySelector('#ShareLinksAdd').style.display = provisioned ? 'none' : '';
             const byId = {};
             status.Links.forEach(function (s) { byId[s.Id] = s; });
-            (provisioned ? status.Links : links).forEach(function (link) { addRow(link, byId[link.Id]); });
+            links.forEach(function (link) { addRow(link, byId[link.Id]); });
             linksLoaded = true;
           }, function () {
             links.forEach(function (link) { addRow(link, null); });
@@ -347,7 +340,7 @@
           }).filter(function (link) { return link.Id || link.NewUrl; });
           const bad = links.filter(function (link) { return link.NewUrl && !linkPattern.test(link.NewUrl); });
           if (bad.length) {
-            return Promise.reject(new Error('Not a share link (https://stream.jw.org/XXXX-XXXX-XXXX-XXXX): ' + (bad[0].Label || 'a new link')));
+            return Promise.reject(new Error('Not a share link (enter the share link you were given): ' + (bad[0].Label || 'a new link')));
           }
           return links.reduce(function (chain, link) {
             if (!link.NewUrl) return chain;
@@ -380,7 +373,7 @@
             return false;
           }
           Dashboard.showLoadingMsg();
-          const linksReady = provisioned || !linksLoaded ? Promise.resolve(null) : collectLinks();
+          const linksReady = !linksLoaded ? Promise.resolve(null) : collectLinks();
           linksReady.then(function (shareLinks) {
             return ApiClient.getPluginConfiguration(pluginId).then(function (config) {
               fields.forEach(function (name) {
@@ -394,11 +387,14 @@
               config.Providers = providers;
               config.Tvs = tvs;
               config.Feeds = feeds;
-              if (shareLinks) config.ShareLinks = shareLinks;
+              if (shareLinks) {
+                config.ShareLinks = shareLinks;
+                config.ShareLinkSeeds = seenSeeds;
+              }
               config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
               return ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                 Dashboard.processPluginConfigurationUpdateResult(result);
-                return ApiClient.getPluginConfiguration(pluginId).then(function (saved) { loadLinks(saved.ShareLinks || []); });
+                return ApiClient.getPluginConfiguration(pluginId).then(function (saved) { loadLinks(saved.ShareLinks || [], saved.ShareLinkSeeds || []); });
               });
             });
           }).catch(function (e) {

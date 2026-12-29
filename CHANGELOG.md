@@ -12,8 +12,8 @@ section.
 
 - **share links:** the programs of share links with an access code (JW Stream's) in a library
   while the link works: links entered in the settings (any number, a label and best quality
-  each, checked on save, codes never shown again) or provisioned from a file
-  (`STREAMHUB_SHARE_LINKS_FILE`); signed MP4 addresses at each play; an expired link is marked and
+  each, checked on save, editable at any time, codes never shown again), optionally seeded once
+  each from a file (`STREAMHUB_SHARE_LINKS_FILE`); signed MP4 addresses at each play; an expired link is marked and
   its programs leave the library; a program can be saved into a library of its own.
 - **feeds:** an item's `duration` (seconds) goes into its NFO.
 

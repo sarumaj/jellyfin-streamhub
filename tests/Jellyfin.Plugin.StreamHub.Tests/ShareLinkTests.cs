@@ -178,7 +178,7 @@ public sealed class ShareLinkTests : IDisposable
     private readonly HttpClient _assetClient;
     private readonly PluginConfiguration _config;
     private readonly ShareLinkService _service;
-    private string? _provisioned;
+    private string? _seedFile;
 
     public ShareLinkTests()
     {
@@ -190,7 +190,7 @@ public sealed class ShareLinkTests : IDisposable
         };
         _config.ShareLinks.Add(new ShareLink { Url = "https://stream.jw.org/" + ShareSiteStand.Code, Label = "Talks", MaxHeight = 720 });
         var client = new JwStreamClient(_site, JwStreamClient.UserAgentFor("1.2.3"), (_, _) => Task.CompletedTask) { Gap = TimeSpan.Zero };
-        _service = new ShareLinkService(Path.Combine(_root, "data"), client, () => _provisioned);
+        _service = new ShareLinkService(Path.Combine(_root, "data"), client, () => _seedFile);
     }
 
     private string LinkFolder => Path.Combine(_root, "catalog", "shared", "Talks");
@@ -518,26 +518,6 @@ public sealed class ShareLinkTests : IDisposable
     }
 
     [Fact]
-    public void AProvisionedFileReplacesTheSettingsList()
-    {
-        _provisioned = Path.Combine(_root, "links.json");
-        Directory.CreateDirectory(_root);
-        File.WriteAllText(_provisioned, "{\"links\": [{\"url\": \"5555-6666-7777-8888\", \"label\": \"From the file\", \"maxHeight\": 360}, {\"url\": \"nonsense\"}]}");
-
-        var notes = new List<string>();
-        var links = _service.Active(_config, notes);
-
-        Assert.Equal(("5555-6666-7777-8888", "From the file", 360), (links.Single().Code, links.Single().Label, links.Single().MaxHeight));
-        Assert.Equal("Link 2: not a share link, left out", notes.Single());
-        Assert.True(_service.Status(_config).Provisioned);
-
-        File.WriteAllText(_provisioned, "[{\"url\": \"5555-6666-7777-8888\", broken");
-        notes.Clear();
-        Assert.Empty(_service.Active(_config, notes));
-        Assert.DoesNotContain("5555", notes.Single(), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void TheWebScriptOffersSavingWithLinksButNeverTheirCodes()
     {
         var settings = ScriptSettings.From(_config, hasShareLinks: true);
@@ -570,34 +550,6 @@ public sealed class ShareLinkTests : IDisposable
         Assert.Single(report.Failed);
         Assert.True(Directory.Exists(TalkFolder));
         Assert.Contains("unexpected shape", _service.Status(_config).Links.Single().Error, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task AnUnreadableProvisionedFileLeavesTheLibraryAsItIs()
-    {
-        _provisioned = Path.Combine(_root, "links.json");
-        Directory.CreateDirectory(_root);
-        File.WriteAllText(_provisioned, "[{\"url\": \"" + ShareSiteStand.Code + "\", \"label\": \"Talks\"}]");
-        await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
-        Assert.True(Directory.Exists(TalkFolder));
-
-        File.Delete(_provisioned);
-        var report = await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
-
-        Assert.Equal("the provisioned file", report.Failed.Single());
-        Assert.True(Directory.Exists(TalkFolder));
-
-        // Links of which none is valid: a mistake too, not "no links".
-        File.WriteAllText(_provisioned, "[{\"url\": \"nonsense\"}, null]");
-        report = await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
-        Assert.Equal("the provisioned file", report.Failed.Single());
-        Assert.True(Directory.Exists(TalkFolder));
-
-        // An empty list is: the library empties.
-        File.WriteAllText(_provisioned, "[]");
-        report = await _service.SyncAsync(_config, Server, _assetClient, CancellationToken.None);
-        Assert.Empty(report.Failed);
-        Assert.False(Directory.Exists(LinkFolder));
     }
 
     [Fact]
@@ -649,5 +601,88 @@ public sealed class ShareLinkTests : IDisposable
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
         }
+    }
+
+    [Fact]
+    public void ASeedFileAddsEachLinkOnceAndTheSettingsKeepTheirEdits()
+    {
+        _seedFile = Path.Combine(_root, "links.json");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(_seedFile, "{\"links\": [{\"url\": \"" + ShareSiteStand.Code + "\", \"label\": \"From the file\"},"
+            + " {\"url\": \"5555-6666-7777-8888\", \"label\": \"Second\", \"maxHeight\": 360}, {\"url\": \"nonsense\"}, null]}");
+
+        var notes = new List<string>();
+        Assert.True(_service.SeedFromFile(_config, notes));
+
+        // The link the settings had keeps its label; the new one is added; both are remembered.
+        Assert.Equal(new[] { "Talks", "Second" }, _config.ShareLinks.Select(l => l.Label));
+        Assert.Equal(360, _config.ShareLinks[1].MaxHeight);
+        Assert.Equal(2, _config.ShareLinkSeeds.Count);
+        Assert.Equal("Seed 3: not a share link, left out", notes.Single());
+        Assert.False(_service.SeedFromFile(_config));
+
+        // The admin edits one and removes the other; a restart (a new service, the same data) and
+        // the next seeding change nothing.
+        _config.ShareLinks[0].Label = "Renamed";
+        _config.ShareLinks.RemoveAt(1);
+        var client = new JwStreamClient(_site, "test", (_, _) => Task.CompletedTask);
+        using var restarted = new ShareLinkService(Path.Combine(_root, "data"), client, () => _seedFile);
+        Assert.False(restarted.SeedFromFile(_config));
+        Assert.Equal("Renamed", _config.ShareLinks.Single().Label);
+
+        // A link new to the file is added then.
+        File.WriteAllText(_seedFile, "[{\"url\": \"9999-0000-9999-0000\", \"label\": \"Third\"}]");
+        Assert.True(restarted.SeedFromFile(_config));
+        Assert.Equal(new[] { "Renamed", "Third" }, _config.ShareLinks.Select(l => l.Label));
+    }
+
+    [Fact]
+    public void AnUnreadableSeedFileChangesNothing()
+    {
+        _seedFile = Path.Combine(_root, "links.json");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(_seedFile, "[{\"url\": \"5555-6666-7777-8888\", broken");
+
+        var notes = new List<string>();
+        Assert.False(_service.SeedFromFile(_config, notes));
+        Assert.Single(_config.ShareLinks);
+        Assert.DoesNotContain("5555", notes.Single(), StringComparison.Ordinal);
+
+        File.Delete(_seedFile);
+        Assert.False(_service.SeedFromFile(_config));
+    }
+
+    [Fact]
+    public void ThePagesSaveKeepsTheSeededIds()
+    {
+        var key = new byte[32];
+        var current = new PluginConfiguration();
+        current.ShareLinks.Add(new ShareLink { Url = ShareSiteStand.Code, Label = "Talks" });
+        current.ShareLinkSeeds.Add("aaaaaaaaaaaaaaaa");
+        current.ShareLinkSeeds.Add(ShareLinks.IdOf(key, ShareSiteStand.Code));
+
+        // A page read before the second seed came: its save keeps both, and the code.
+        var incoming = new PluginConfiguration();
+        incoming.ShareLinks.Add(new ShareLink { Id = ShareLinks.IdOf(key, ShareSiteStand.Code), Label = "Talks" });
+        incoming.ShareLinkSeeds.Add("aaaaaaaaaaaaaaaa");
+        ShareLinks.MergeSettings(incoming, current, key);
+
+        Assert.Equal(current.ShareLinkSeeds, incoming.ShareLinkSeeds);
+        Assert.Equal(ShareSiteStand.Code, incoming.ShareLinks.Single().Url);
+
+        // A link seeded after the page read the settings survives its save; one the page knew and
+        // left out is removed.
+        current.ShareLinks.Add(new ShareLink { Url = "5555-6666-7777-8888", Label = "Seeded later" });
+        current.ShareLinkSeeds.Add(ShareLinks.IdOf(key, "5555-6666-7777-8888"));
+        var stale = new PluginConfiguration();
+        stale.ShareLinks.Add(new ShareLink { Id = ShareLinks.IdOf(key, ShareSiteStand.Code), Label = "Talks" });
+        stale.ShareLinkSeeds.Add(ShareLinks.IdOf(key, ShareSiteStand.Code));
+        ShareLinks.MergeSettings(stale, current, key);
+        Assert.Equal(new[] { "Talks", "Seeded later" }, stale.ShareLinks.Select(l => l.Label));
+
+        var knowing = new PluginConfiguration();
+        knowing.ShareLinkSeeds.AddRange(current.ShareLinkSeeds);
+        ShareLinks.MergeSettings(knowing, current, key);
+        Assert.Empty(knowing.ShareLinks);
     }
 }

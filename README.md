@@ -158,12 +158,13 @@ and saves what someone chooses.
 ## Share links
 
 A share link opens a set of programs with an access code; the one kind StreamHub knows is JW
-Stream's (`https://stream.jw.org/XXXX-XXXX-XXXX-XXXX`). Off until an administrator adds a link.
+Stream's (enter the share link you were given). Off until an administrator adds a link.
 
-- **Settings** (*Share links*): any number of links, each with a label (its folder in the
-  library) and the best quality to play and save (default 720p). A new link is checked on save:
-  its form, and whether its code logs in. The page never shows a code again; a row keeps its
-  code until it is removed or a new link is entered in it.
+- **Settings** (*Share links*): any number of links, added, edited and removed at any time, each
+  with a label (its folder in the library) and the best quality to play and save (default 720p).
+  A new link is checked on save: its form, and whether its code logs in. The page never shows a
+  code again; a row keeps its code until it is removed or a new link is entered in it. A save
+  syncs the links at once.
 - **The library** (*Shared programs*, home videos, made by the plugin): a folder per link, a
   video per program with its title (built from the program's metadata), date, length and
   chapters (in the description), subtitles where the site has any. The task *Sync the share
@@ -174,24 +175,19 @@ Stream's (`https://stream.jw.org/XXXX-XXXX-XXXX-XXXX`). Off until an administrat
   PlaybackInfo the apps read gets the signed address in its place.
 - **Expiry:** a link whose code no longer logs in is marked on the settings page with the time it
   started failing, and its programs leave the library. A link that fails otherwise (the site
-  down, an unexpected answer, a provisioned file that cannot be read) keeps its programs and is
-  marked too.
+  down, an unexpected answer) keeps its programs and is marked too.
 - **Saving** (setting *Let people save a program*, on by default): *Save to the library* on a
   program the site allows downloading, for people Jellyfin allows downloads, while its link
   works, downloads it in the background (the Mediathek's queue) into *Saved shared programs*
   (`<folder>/<label>/<program>/…`), where it stays.
 
-**Provisioning:** where a deployment manages the links, it writes them to a JSON file and names
-it in the environment variable `STREAMHUB_SHARE_LINKS_FILE`. The file then replaces the settings'
-list (the page shows its links read-only); it is read at each sync, so a change applies with the
-next sync (Jellyfin's start, the six-hourly run, or *Sync the share links* run by hand):
+**Seeding:** a deployment may name a JSON file in the environment variable
+`STREAMHUB_SHARE_LINKS_FILE` (`[{"url": …, "label": …, "maxHeight": …}]`); at each sync, a link of
+it the settings have not seeded before is added to them once, so later edits and removals on the
+settings page stay.
 
-```json
-{"links": [{"url": "https://stream.jw.org/XXXX-XXXX-XXXX-XXXX", "label": "Talks", "maxHeight": 720}]}
-```
-
-**Privacy:** the codes are credentials. They are kept in the plugin's settings file (or the
-provisioned file), sent only to the site, and never logged, shown again or given to the web
+**Privacy:** the codes are credentials. They are kept in the plugin's settings file (and a seed
+file, if one is used), sent only to the site, and never logged, shown again or given to the web
 client; the links are named by their label and an id derived from the code with the plugin's own
 key (`share-links.key` in its data folder). Requests go to the site one at a time under the
 plugin's own user agent, with a pause between them and growing waits after errors; the listings
