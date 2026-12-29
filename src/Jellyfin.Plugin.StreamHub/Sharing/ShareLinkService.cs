@@ -103,6 +103,9 @@ public sealed partial class ShareLinkService : IDisposable
     /// <summary>The path below the server's address that plays a program.</summary>
     public const string PlayPrefix = "/StreamHub/Shared/Play/";
 
+    /// <summary>The hidden file that keeps the library's folder from being empty.</summary>
+    public const string RootMarker = ".streamhub";
+
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static readonly TimeSpan SignedReuse = TimeSpan.FromMinutes(45);
 
@@ -449,7 +452,22 @@ public sealed partial class ShareLinkService : IDisposable
         }
 
         SaveStates(states);
+        KeepRoot(root);
         return report;
+    }
+
+    /// <summary>Keeps the library's folder from being empty: Jellyfin skips the scan of an empty
+    /// library folder, and the programs of the last link removed or expired would stay in it. A
+    /// hidden file, which Jellyfin's scan ignores.</summary>
+    /// <param name="root">The library's folder.</param>
+    internal static void KeepRoot(string root)
+    {
+        Directory.CreateDirectory(root);
+        var marker = Path.Combine(root, RootMarker);
+        if (!File.Exists(marker))
+        {
+            File.WriteAllText(marker, "StreamHub's share links: keeps this library folder from being empty, so that Jellyfin's scan removes programs that went.\n");
+        }
     }
 
     /// <summary>What saving the item at that path means; null for anything but a program of an

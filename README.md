@@ -172,7 +172,8 @@ Stream's (enter the share link you were given). Off until an administrator adds 
 - **Playing:** each play gets a freshly signed MP4 address from the site (byte ranges, so seeking
   works). A program's `.strm` file holds the plugin's own address on the server
   (`/StreamHub/Shared/Play/…`, signed with the plugin's key), which redirects to it; the
-  PlaybackInfo the apps read gets the signed address in its place.
+  PlaybackInfo the apps read gets the signed address in its place, and Jellyfin's own *Download*
+  redirects to one where saving is allowed (else 404), never handing out the `.strm` file.
 - **Expiry:** a link whose code no longer logs in is marked on the settings page with the time it
   started failing, and its programs leave the library. A link that fails otherwise (the site
   down, an unexpected answer) keeps its programs and is marked too.

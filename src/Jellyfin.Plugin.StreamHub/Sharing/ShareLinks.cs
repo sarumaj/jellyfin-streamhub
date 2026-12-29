@@ -306,12 +306,15 @@ public static partial class ShareLinks
         }
 
         var merged = new List<ShareLink>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in incoming)
         {
             var url = row.NewUrl.Trim().Length > 0 ? row.NewUrl.Trim()
                 : row.Url.Length > 0 ? row.Url
                 : byId.GetValueOrDefault(row.Id, string.Empty);
-            if (CodeOf(url) is not { } code)
+
+            // A link entered twice is kept once (the first row).
+            if (CodeOf(url) is not { } code || !ids.Add(IdOf(key, code)))
             {
                 continue;
             }

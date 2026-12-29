@@ -280,7 +280,7 @@
           row.style.marginBottom = '1em';
           row.dataset.id = link.Id || '';
           const label = field(row, 'Label (its folder in the library)', document.createElement('input'));
-          label.className = 'streamhub-label';
+          label.classList.add('streamhub-label');
           label.value = link.Label || '';
           const url = document.createElement('input');
           url.type = 'password';
@@ -309,6 +309,18 @@
           remove.addEventListener('click', function () { row.remove(); });
           row.appendChild(remove);
           page.querySelector('#ShareLinksList').appendChild(row);
+        };
+        // The rows' states again (a save's sync takes a moment): text only, the rows stay as edited.
+        const refreshStates = function () {
+          ApiClient.getJSON(sharedUrl('Status')).then(function (status) {
+            status.Links.forEach(function (s) {
+              const row = page.querySelector('#ShareLinksList .streamhub-link[data-id="' + s.Id + '"]');
+              if (!row) return;
+              const state = row.querySelector('.streamhub-state');
+              state.textContent = describe(s);
+              state.style.color = s.State !== 'ok' && s.State !== 'unchecked' ? '#ff8a80' : '';
+            });
+          }, function () {});
         };
         const loadLinks = function (links, seeds) {
           seenSeeds = seeds;
@@ -394,7 +406,10 @@
               config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
               return ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                 Dashboard.processPluginConfigurationUpdateResult(result);
-                return ApiClient.getPluginConfiguration(pluginId).then(function (saved) { loadLinks(saved.ShareLinks || [], saved.ShareLinkSeeds || []); });
+                return ApiClient.getPluginConfiguration(pluginId).then(function (saved) {
+                  loadLinks(saved.ShareLinks || [], saved.ShareLinkSeeds || []);
+                  [3000, 10000, 30000].forEach(function (delay) { setTimeout(refreshStates, delay); });
+                });
               });
             });
           }).catch(function (e) {
