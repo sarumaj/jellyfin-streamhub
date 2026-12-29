@@ -121,6 +121,29 @@
             <input is="emby-input" type="text" id="FeedSaveLibrary" label="Library of the saved feed videos (home videos, made by the plugin)" />
           </div>
 
+          <h3>Share links</h3>
+          <div class="fieldDescription">Links with an access code that open a set of programs on a video site (supported:
+            JW Stream, https://stream.jw.org/XXXX-XXXX-XXXX-XXXX). Their programs play from a library of their own while
+            the link works; a link that stops working is marked, and its programs leave the library (saved ones stay).
+            The codes stay on the server: this page never shows them again.</div>
+          <p id="ShareLinksProvisioned" class="fieldDescription" style="display: none">These links come from the file
+            named by STREAMHUB_SHARE_LINKS_FILE: change them there (it replaces this list).</p>
+          <div id="ShareLinksList"></div>
+          <button is="emby-button" type="button" id="ShareLinksAdd" class="raised"><span>Add a link</span></button>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="ShareLinksLibrary" label="Library of the links' programs (home videos, made by the plugin)" />
+          </div>
+          <label class="checkboxContainer">
+            <input is="emby-checkbox" type="checkbox" id="ShareLinkSaving" />
+            <span>Let people save a program into the library while its link works (where the site allows downloading)</span>
+          </label>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="ShareLinkSaveFolder" label="Folder of the saved programs (empty: the plugin's data folder)" />
+          </div>
+          <div class="inputContainer">
+            <input is="emby-input" type="text" id="ShareLinkSaveLibrary" label="Library of the saved programs (home videos, made by the plugin)" />
+          </div>
+
           <p id="StreamHubError" class="fieldDescription" style="color: #ff8a80"></p>
           <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
         </form>
@@ -129,7 +152,7 @@
     <script type="text/javascript">
       (function () {
         const pluginId = '6a3c1f6e-2f0b-4f55-9a9e-5c2b8f1d7e41';
-        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'TvBridgeFallbackUrl', 'TvBridgeToken', 'MediathekFolder', 'FeedSaveFolder', 'FeedSaveLibrary'];
+        const fields = ['TmdbApiKey', 'Region', 'Language', 'PopularMovies', 'PopularSeries', 'GraceDays', 'MoviesLibrary', 'SeriesLibrary', 'CatalogPath', 'TvBridgeUrl', 'TvBridgeFallbackUrl', 'TvBridgeToken', 'MediathekFolder', 'FeedSaveFolder', 'FeedSaveLibrary', 'ShareLinksLibrary', 'ShareLinkSaveFolder', 'ShareLinkSaveLibrary'];
         const page = document.querySelector('#StreamHubConfigPage');
         page.addEventListener('pageshow', function () {
           Dashboard.showLoadingMsg();
@@ -137,6 +160,8 @@
             fields.forEach(function (name) { page.querySelector('#' + name).value = config[name]; });
             page.querySelector('#MediathekSaving').checked = config.MediathekSaving;
             page.querySelector('#FeedSaving').checked = config.FeedSaving;
+            page.querySelector('#ShareLinkSaving').checked = config.ShareLinkSaving;
+            loadLinks(config.ShareLinks || []);
             page.querySelector('#Providers').value = JSON.stringify(config.Providers, null, 2);
             page.querySelector('#Tvs').value = JSON.stringify(config.Tvs, null, 2);
             page.querySelector('#Feeds').value = JSON.stringify(config.Feeds || [], null, 2);
@@ -217,6 +242,130 @@
           ApiClient.ajax({ type: 'POST', url: statusUrl('Sync') }).then(function () { setTimeout(refresh, 500); }, refresh);
         });
 
+        // The share links: rows of label, link (write-only: the server never sends a code back),
+        // best quality and status. Text only (textContent): the errors come from the site.
+        const sharedUrl = function (path) { return ApiClient.getUrl('StreamHub/Shared/' + path); };
+        const linkPattern = /^(https:\/\/stream\.jw\.org\/)?[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}$/;
+        let provisioned = false;
+        // Until the rows are shown, a save leaves the stored links as they are.
+        let linksLoaded = false;
+        const describe = function (status) {
+          if (!status) return 'New: checked when you save.';
+          const when = function (date) { return date ? new Date(date).toLocaleString() : ''; };
+          switch (status.State) {
+            case 'ok': return 'Works: ' + status.Programs + ' programs (checked ' + when(status.CheckedUtc) + ').';
+            case 'expired': return 'Expired or withdrawn since ' + when(status.FailingSinceUtc) + ': its programs left the library.';
+            case 'failing': return 'Failing since ' + when(status.FailingSinceUtc) + ': ' + status.Error;
+            default: return 'Not checked yet.';
+          }
+        };
+        const field = function (row, labelText, input) {
+          const box = document.createElement('label');
+          box.style.display = 'block';
+          box.style.marginBottom = '0.5em';
+          const caption = document.createElement('span');
+          caption.textContent = labelText;
+          caption.className = 'fieldDescription';
+          caption.style.display = 'block';
+          input.className = 'emby-input';
+          input.style.width = '100%';
+          box.append(caption, input);
+          row.appendChild(box);
+          return input;
+        };
+        const addRow = function (link, status) {
+          const row = document.createElement('div');
+          row.className = 'streamhub-link';
+          row.style.borderLeft = '3px solid rgba(128, 128, 128, 0.5)';
+          row.style.padding = '0.5em 0 0.5em 1em';
+          row.style.marginBottom = '1em';
+          row.dataset.id = link.Id || '';
+          const label = field(row, 'Label (its folder in the library)', document.createElement('input'));
+          label.className = 'streamhub-label';
+          label.value = link.Label || '';
+          const url = document.createElement('input');
+          url.type = 'password';
+          url.autocomplete = 'off';
+          url.placeholder = link.Id ? 'https://stream.jw.org/••••-••••-••••-•••• (unchanged)' : 'https://stream.jw.org/XXXX-XXXX-XXXX-XXXX';
+          field(row, link.Id ? 'Link (enter a new one to replace it)' : 'Link', url).classList.add('streamhub-url');
+          const quality = document.createElement('select');
+          [720, 540, 360, 234].forEach(function (height) {
+            const option = document.createElement('option');
+            option.value = String(height);
+            option.textContent = height + 'p';
+            quality.appendChild(option);
+          });
+          quality.value = String(link.MaxHeight || 720);
+          field(row, 'Best quality', quality).classList.add('streamhub-quality');
+          const state = document.createElement('div');
+          state.className = 'fieldDescription streamhub-state';
+          state.textContent = describe(status);
+          if (status && status.State !== 'ok' && status.State !== 'unchecked') state.style.color = '#ff8a80';
+          row.appendChild(state);
+          if (!provisioned) {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'raised';
+            remove.setAttribute('is', 'emby-button');
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', function () { row.remove(); });
+            row.appendChild(remove);
+          } else {
+            [label, url, quality].forEach(function (input) { input.disabled = true; });
+          }
+          page.querySelector('#ShareLinksList').appendChild(row);
+        };
+        const loadLinks = function (links) {
+          const list = page.querySelector('#ShareLinksList');
+          linksLoaded = false;
+          list.replaceChildren();
+          ApiClient.getJSON(sharedUrl('Status')).then(function (status) {
+            provisioned = status.Provisioned;
+            page.querySelector('#ShareLinksProvisioned').style.display = provisioned ? '' : 'none';
+            page.querySelector('#ShareLinksAdd').style.display = provisioned ? 'none' : '';
+            const byId = {};
+            status.Links.forEach(function (s) { byId[s.Id] = s; });
+            (provisioned ? status.Links : links).forEach(function (link) { addRow(link, byId[link.Id]); });
+            linksLoaded = true;
+          }, function () {
+            links.forEach(function (link) { addRow(link, null); });
+            linksLoaded = true;
+          });
+        };
+        page.querySelector('#ShareLinksAdd').addEventListener('click', function () { addRow({}, null); });
+        // The rows to save, each new link checked first (its form here, its login on the server).
+        const collectLinks = function () {
+          const rows = Array.prototype.slice.call(page.querySelectorAll('#ShareLinksList .streamhub-link'));
+          const links = rows.map(function (row) {
+            return {
+              Id: row.dataset.id,
+              Label: row.querySelector('.streamhub-label').value.trim(),
+              MaxHeight: Number(row.querySelector('.streamhub-quality').value),
+              NewUrl: row.querySelector('.streamhub-url').value.trim(),
+              row: row,
+            };
+          }).filter(function (link) { return link.Id || link.NewUrl; });
+          const bad = links.filter(function (link) { return link.NewUrl && !linkPattern.test(link.NewUrl); });
+          if (bad.length) {
+            return Promise.reject(new Error('Not a share link (https://stream.jw.org/XXXX-XXXX-XXXX-XXXX): ' + (bad[0].Label || 'a new link')));
+          }
+          return links.reduce(function (chain, link) {
+            if (!link.NewUrl) return chain;
+            return chain.then(function () {
+              return ApiClient.ajax({
+                type: 'POST', url: sharedUrl('Check'), data: JSON.stringify({ Url: link.NewUrl }),
+                contentType: 'application/json', dataType: 'json',
+              }).then(function (check) {
+                if (!check.Ok) throw new Error((link.Label || 'A new link') + ': ' + check.Error);
+              });
+            });
+          }, Promise.resolve()).then(function () {
+            return links.map(function (link) {
+              return { Id: link.Id, Label: link.Label, MaxHeight: link.MaxHeight, NewUrl: link.NewUrl };
+            });
+          });
+        };
+
         page.querySelector('#StreamHubConfigForm').addEventListener('submit', function (event) {
           event.preventDefault();
           const error = page.querySelector('#StreamHubError');
@@ -231,19 +380,30 @@
             return false;
           }
           Dashboard.showLoadingMsg();
-          ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-            fields.forEach(function (name) {
-              const value = page.querySelector('#' + name).value;
-              config[name] = typeof config[name] === 'number' ? Number(value) : value;
+          const linksReady = provisioned || !linksLoaded ? Promise.resolve(null) : collectLinks();
+          linksReady.then(function (shareLinks) {
+            return ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+              fields.forEach(function (name) {
+                const value = page.querySelector('#' + name).value;
+                config[name] = typeof config[name] === 'number' ? Number(value) : value;
+              });
+              config.Region = config.Region.toUpperCase();
+              config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
+              config.FeedSaving = page.querySelector('#FeedSaving').checked;
+              config.ShareLinkSaving = page.querySelector('#ShareLinkSaving').checked;
+              config.Providers = providers;
+              config.Tvs = tvs;
+              config.Feeds = feeds;
+              if (shareLinks) config.ShareLinks = shareLinks;
+              config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
+              return ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
+                Dashboard.processPluginConfigurationUpdateResult(result);
+                return ApiClient.getPluginConfiguration(pluginId).then(function (saved) { loadLinks(saved.ShareLinks || []); });
+              });
             });
-            config.Region = config.Region.toUpperCase();
-            config.MediathekSaving = page.querySelector('#MediathekSaving').checked;
-            config.FeedSaving = page.querySelector('#FeedSaving').checked;
-            config.Providers = providers;
-            config.Tvs = tvs;
-            config.Feeds = feeds;
-            config.Titles = page.querySelector('#Titles').value.split(/\s+/).filter(Boolean);
-            ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
+          }).catch(function (e) {
+            Dashboard.hideLoadingMsg();
+            error.textContent = e && e.message ? e.message : 'The share links could not be checked.';
           });
           return false;
         });

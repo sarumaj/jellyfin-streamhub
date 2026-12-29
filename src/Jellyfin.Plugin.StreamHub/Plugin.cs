@@ -49,6 +49,22 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <inheritdoc />
     public override Guid Id => PluginId;
 
+    /// <summary>
+    /// The settings page's save: its share links carry no codes (the page never gets them), so an
+    /// unchanged link keeps its stored code and a new one brings its own (<see cref="Sharing.ShareLinks.Merge"/>).
+    /// </summary>
+    /// <param name="configuration">The settings the page sent.</param>
+    public override void UpdateConfiguration(BasePluginConfiguration configuration)
+    {
+        if (configuration is PluginConfiguration incoming)
+        {
+            var key = Sharing.ShareLinks.Key(System.IO.Path.Combine(DataFolderPath, "share-links.key"));
+            incoming.ShareLinks = Sharing.ShareLinks.Merge(incoming.ShareLinks, Configuration.ShareLinks, key);
+        }
+
+        base.UpdateConfiguration(configuration);
+    }
+
     /// <inheritdoc />
     public IEnumerable<PluginPageInfo> GetPages()
     {

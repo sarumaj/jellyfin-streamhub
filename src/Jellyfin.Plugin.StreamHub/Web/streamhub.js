@@ -9,8 +9,8 @@
  * - On returning, the question whether it was watched; "Watched" marks it in Jellyfin.
  * - A Mediathek title (ARD, ZDF), where enabled: "Save" lists its videos there, and a chosen one
  *   is fetched into the library.
- * - A feed's video, where enabled: "Save to the library" downloads it into the saved videos'
- *   library, where it stays when the feed drops it.
+ * - A feed's video or a share link's program, where enabled: "Save to the library" downloads it
+ *   into a library of saved videos, where it stays when the feed drops it or the link expires.
  * - HLS direct play: Jellyfin's StreamBuilder unconditionally marks manifest containers (hls)
  *   ineligible for direct play, so remote .m3u8 .strm streams return SupportsDirectPlay=false
  *   and fail with an undefined URL when server transcoding and remuxing are disabled; marking

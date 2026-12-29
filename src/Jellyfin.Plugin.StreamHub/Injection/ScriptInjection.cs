@@ -14,7 +14,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace Jellyfin.Plugin.StreamHub.Injection;
 
-/// <summary>Registers the plugin's services with Jellyfin: the script's injection, the Mediathek's queue.</summary>
+/// <summary>Registers the plugin's services with Jellyfin: the script's injection, the Mediathek's queue, the share links.</summary>
 public class ServiceRegistrator : IPluginServiceRegistrator
 {
     /// <inheritdoc />
@@ -25,6 +25,11 @@ public class ServiceRegistrator : IPluginServiceRegistrator
         // The Mediathek's downloads: one queue, worked off in the background.
         serviceCollection.AddSingleton<Mediathek.MediathekDownloads>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Mediathek.MediathekDownloads>());
+
+        // The share links: their sessions and signed addresses, the PlaybackInfo rewrite, the sync on changes.
+        serviceCollection.AddSingleton(_ => Sharing.ShareLinkService.Create());
+        serviceCollection.AddTransient<IStartupFilter, Sharing.SharedPlayback>();
+        serviceCollection.AddHostedService<Sharing.SharedWatcher>();
     }
 }
 

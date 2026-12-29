@@ -89,4 +89,20 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Gets or sets the name of the saved feed videos' library (home videos, made by the plugin).</summary>
     public string FeedSaveLibrary { get; set; } = "Saved videos";
+
+    /// <summary>Gets or sets the share links whose programs play from the library (README, Share
+    /// links). A file named by STREAMHUB_SHARE_LINKS_FILE replaces them.</summary>
+    public List<ShareLink> ShareLinks { get; set; } = new();
+
+    /// <summary>Gets or sets the library of the share links' programs (home videos, made by the plugin).</summary>
+    public string ShareLinksLibrary { get; set; } = "Shared programs";
+
+    /// <summary>Gets or sets a value indicating whether people may save a share link's program into the library.</summary>
+    public bool ShareLinkSaving { get; set; } = true;
+
+    /// <summary>Gets or sets the folder of the saved programs; empty: the plugin's data folder.</summary>
+    public string ShareLinkSaveFolder { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the library of the saved programs (home videos, made by the plugin).</summary>
+    public string ShareLinkSaveLibrary { get; set; } = "Saved shared programs";
 }
