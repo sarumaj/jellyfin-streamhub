@@ -8,6 +8,8 @@ section.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-29
+
 ### Added
 
 - **share links:** the programs of share links with an access code (JW Stream's) in a library
