@@ -219,3 +219,49 @@ public sealed class FeedTests : IDisposable
         Assert.Equal(clean, FeedSync.Clean(name));
     }
 }
+
+/// <summary>A .strm item's length from the NFO the plugin wrote beside it (Jellyfin takes a video's length from ffprobe only).</summary>
+public sealed class FeedRuntimeTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "streamhub-runtime-" + Guid.NewGuid().ToString("N"));
+
+    public FeedRuntimeTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Fact]
+    public void TheSecondsComeFirstThenTheMinutes()
+    {
+        var exact = Path.Combine(_root, "exact.nfo");
+        File.WriteAllText(exact, "<movie><runtime>28</runtime><fileinfo><streamdetails><video><durationinseconds>1699</durationinseconds></video></streamdetails></fileinfo></movie>");
+        var minutes = Path.Combine(_root, "minutes.nfo");
+        File.WriteAllText(minutes, "<movie><runtime>30</runtime></movie>");
+        var none = Path.Combine(_root, "none.nfo");
+        File.WriteAllText(none, "<movie><title>x</title></movie>");
+        var broken = Path.Combine(_root, "broken.nfo");
+        File.WriteAllText(broken, "<movie><runtime>3");
+
+        Assert.Equal(TimeSpan.FromSeconds(1699).Ticks, FeedRuntime.TicksOf(exact));
+        Assert.Equal(TimeSpan.FromMinutes(30).Ticks, FeedRuntime.TicksOf(minutes));
+        Assert.Null(FeedRuntime.TicksOf(none));
+        Assert.Null(FeedRuntime.TicksOf(broken));
+        Assert.Null(FeedRuntime.TicksOf(Path.Combine(_root, "missing.nfo")));
+    }
+
+    [Fact]
+    public async Task AFeedsNfoGivesItsVideoItsLength()
+    {
+        var folder = Path.Combine(_root, "catalog", "feeds", "talks");
+        using var http = new HttpClient(new FeedStand());
+        var document = new FeedDocument();
+        document.Items.Add(new FeedItem { Id = "one", Title = "One", Video = "https://cdn.example.org/one.mp4", Duration = 1699 });
+        await new FeedSync(http, folder).RunAsync(document, CancellationToken.None);
+
+        var strm = Directory.EnumerateFiles(folder, "*.strm", SearchOption.AllDirectories).Single();
+        Assert.Equal(TimeSpan.FromSeconds(1699).Ticks, FeedRuntime.TicksOf(Path.ChangeExtension(strm, ".nfo")));
+        Assert.True(FeedRuntime.IsOurs(strm, Path.Combine(_root, "catalog")));
+        Assert.False(FeedRuntime.IsOurs(strm, Path.Combine(_root, "elsewhere")));
+        Assert.False(FeedRuntime.IsOurs(Path.ChangeExtension(strm, ".mp4"), Path.Combine(_root, "catalog")));
+        Assert.False(FeedRuntime.IsOurs(Path.Combine(_root, "catalog", "..", "outside.strm"), Path.Combine(_root, "catalog")));
+    }
+}

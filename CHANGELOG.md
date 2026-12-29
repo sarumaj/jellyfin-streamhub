@@ -15,7 +15,7 @@ section.
   each, checked on save, editable at any time, codes never shown again), optionally seeded once
   each from a file (`STREAMHUB_SHARE_LINKS_FILE`); signed MP4 addresses at each play; an expired link is marked and
   its programs leave the library; a program can be saved into a library of its own.
-- **feeds:** an item's `duration` (seconds) goes into its NFO.
+- **feeds:** an item's `duration` (seconds) goes into its NFO and gives its video a length.
 
 ## 0.7.5 - 2026-12-28
 
