@@ -8,6 +8,24 @@ section.
 
 ## Unreleased
 
+### Added
+
+- **Play on TV:** the TV chosen last (per user, on the device) comes first next time,
+  preselected; *Stop suggesting …* forgets it.
+- **Play on TV:** the question *Did you watch …?* when the title's app left the TV or the TV went
+  to standby, without reopening Jellyfin: tv-bridge watches the TV after the launch (Android TV:
+  the app in front and the power; Apple TV: the power, and what plays with AirPlay paired too),
+  the plugin keeps each user's question until answered (`GET /StreamHub/Tv/Pending`, `DELETE
+  /StreamHub/Tv/Sessions/{id}`), and the open page asks every 15 seconds, else the next time
+  Jellyfin opens. Where the TV reports no app, the question comes on returning, as before.
+- **tv-bridge:** `"watch": true` on `/launch` and `GET /watch/<id>`; `watch_minutes` (240, `0`:
+  off); `tv-bridge pair <apple tv> airplay` for the Apple TV's app.
+
+### Fixed
+
+- **tv-bridge:** waking a sleeping Apple TV no longer fails (Companion cannot wait for the new
+  power state in pyatv): it wakes it, then waits a moment.
+
 ## 0.8.0 - 2026-12-29
 
 ### Added

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * Unit tests for streamhub.js: HLS direct-play hook, locale parity, catalog handoff,
- * TV chooser dialog, and return-to-Jellyfin "Did you watch?" prompts.
+ * TV chooser dialog (the TV chosen last first), return-to-Jellyfin "Did you watch?" prompts, and
+ * the questions the plugin keeps for a watched TV (asked on the open page and on returning).
  * Runs with Node's built-in test runner (node --test) with no external packages.
  */
 'use strict';
@@ -198,6 +199,8 @@ function loadStreamHub({
   const winListeners = new Map();
   const docListeners = new Map();
   const opened = [];
+  // setTimeout's callbacks, run by the tests themselves (none runs on its own).
+  const timers = [];
 
   const fakeFetch =
     fetchHandler ||
@@ -221,7 +224,7 @@ function loadStreamHub({
       if (!winListeners.has(type)) winListeners.set(type, []);
       winListeners.get(type).push(fn);
     },
-    setTimeout: () => 0,
+    setTimeout: (fn, ms) => timers.push({ fn, ms }),
     clearTimeout: () => {},
   };
 
@@ -260,7 +263,7 @@ function loadStreamHub({
   });
 
   vm.runInContext(SCRIPT, ctx);
-  return { fakeWindow, fakeDocument, FakeXHR, storage, opened, winListeners, docListeners, body };
+  return { fakeWindow, fakeDocument, FakeXHR, storage, opened, winListeners, docListeners, body, timers };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -550,5 +553,225 @@ describe('streamhub.js catalog handoff and watched prompt', () => {
     await flush();
     assert.equal(stale.body.querySelector('#streamhub-dialog'), null);
     assert.equal(stale.storage.has('streamhub-handoff'), false);
+  });
+});
+
+describe('streamhub.js TVs: the TV chosen last, and the questions of a watched TV', () => {
+  const FILM = {
+    Id: 'm-1',
+    Type: 'Movie',
+    Name: 'A Film',
+    ProviderIds: { StreamHub: 'netflix', StreamHubId: '80100172' },
+    Tags: [],
+  };
+  const SETTINGS = {
+    Providers: {
+      netflix: {
+        Name: 'Netflix',
+        MovieUrl: 'https://www.netflix.com/title/{id}',
+        SeriesUrl: 'https://www.netflix.com/title/{id}',
+        SearchUrl: 'https://www.netflix.com/search?q={title}',
+        Mediathek: false,
+      },
+    },
+    Tvs: [
+      { Name: 'living', Label: 'Living room' },
+      { Name: 'box', Label: 'Apple TV' },
+    ],
+  };
+
+  // A page with the film's card; pending: what GET /StreamHub/Tv/Pending answers.
+  function page({ initialStorage = {}, pending = { Questions: [], Watching: false } } = {}) {
+    const calls = [];
+    const env = loadStreamHub({
+      readyState: 'complete',
+      session: { token: 'tok', userId: 'u-1' },
+      initialStorage,
+      fetchHandler: async (url, init) => {
+        const method = (init && init.method) || 'GET';
+        calls.push({ url, method, body: init && init.body });
+        if (url.includes('/StreamHub/Settings')) return new Response(JSON.stringify(SETTINGS), { status: 200 });
+        if (url.includes('/Items?')) return new Response(JSON.stringify({ Items: [FILM] }), { status: 200 });
+        if (url.includes('/StreamHub/Tv/Play')) {
+          return new Response(JSON.stringify({ Mode: 'link', Session: 's-1', Watching: true }), { status: 200 });
+        }
+        if (url.includes('/StreamHub/Tv/Pending')) return new Response(JSON.stringify(pending), { status: 200 });
+        if (method === 'DELETE') return new Response(null, { status: 204 });
+        return new Response('{}', { status: 200 });
+      },
+    });
+    const card = new FakeElement('div');
+    card.setAttribute('class', 'card');
+    card.setAttribute('data-id', FILM.Id);
+    const play = new FakeElement('button');
+    play.setAttribute('data-action', 'play');
+    card.appendChild(play);
+    env.body.appendChild(card);
+    for (const fn of env.winListeners.get('hashchange') || []) fn();
+    const clickPlay = () => {
+      for (const fn of env.winListeners.get('click') || []) {
+        fn({ target: play, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+      }
+    };
+    const buttons = () => env.body.querySelector('#streamhub-dialog').children[1].children;
+    return { env, calls, clickPlay, buttons };
+  }
+
+  it('offers the TV chosen last first and preselected, the others one tap away, and forgets it', async () => {
+    const { env, calls, clickPlay, buttons } = page({ initialStorage: { 'streamhub-tv:u-1': 'box' } });
+    await flush();
+    clickPlay();
+    let row = buttons();
+    assert.deepEqual(
+      row.map((b) => b.textContent),
+      ['Apple TV', 'On this device', 'Living room', 'Stop suggesting Apple TV'],
+    );
+    assert.equal(row[0].className, 'streamhub-primary');
+    assert.equal(row[3].className, 'streamhub-quiet');
+
+    // Forget: asked again as before, nothing preselected but the last button.
+    row[3].click();
+    assert.equal(env.storage.has('streamhub-tv:u-1'), false);
+    row = buttons();
+    assert.deepEqual(
+      row.map((b) => b.textContent),
+      ['On this device', 'Living room', 'Apple TV'],
+    );
+
+    // Choosing a TV remembers it, and the plugin keeps the question (no handoff on this device).
+    row[1].click();
+    await flush();
+    assert.equal(env.storage.get('streamhub-tv:u-1'), 'living');
+    const launch = calls.find((c) => c.url.includes('/StreamHub/Tv/Play'));
+    assert.deepEqual(JSON.parse(launch.body), { tv: 'living', item: 'm-1' });
+    assert.equal(env.storage.has('streamhub-handoff'), false);
+    assert.ok(env.timers.some((timer) => timer.ms === 15000), 'the page asks about the TV again');
+  });
+
+  it('remembers the TV per user: another user on the device is asked as before', async () => {
+    const { clickPlay, buttons } = page({ initialStorage: { 'streamhub-tv:u-2': 'box' } });
+    await flush();
+    clickPlay();
+    assert.deepEqual(
+      buttons().map((b) => b.textContent),
+      ['On this device', 'Living room', 'Apple TV'],
+    );
+  });
+
+  it('asks on the open page once the TV says the app closed, and forgets the question when answered', async () => {
+    const pending = {
+      Questions: [{ Session: 's-1', Id: 'm-1', Type: 'Movie', Name: 'A Film', SeriesId: null, Ended: true, Tv: 'Apple TV' }],
+      Watching: false,
+    };
+    const { env, calls } = page({ pending });
+    await flush();
+    // The watch of a TV Play started: the poll's turn.
+    const poll = env.timers.filter((timer) => timer.ms === 15000);
+    assert.equal(poll.length, 0, 'no poll without a TV played');
+    const start = env.timers.find((timer) => timer.ms === 3000);
+    await start.fn();
+    await flush();
+    const dlg = env.body.querySelector('#streamhub-dialog');
+    assert.ok(dlg.children[0].textContent.includes('A Film'));
+    dlg.children[1].children[1].click();
+    await flush();
+    assert.ok(calls.some((c) => c.method === 'POST' && c.url.includes('/UserPlayedItems/m-1?userId=u-1')));
+    assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/StreamHub/Tv/Sessions/s-1')));
+  });
+
+  it('asks a question without an app seen only on returning, and keeps polling while a TV is watched', async () => {
+    const pending = {
+      Questions: [{ Session: 's-2', Id: 'm-1', Type: 'Movie', Name: 'A Film', SeriesId: null, Ended: false, Tv: 'Apple TV' }],
+      Watching: true,
+    };
+    const { env, calls } = page({ pending });
+    await flush();
+    const before = env.timers.length;
+    // Back on the page (no handoff of this device): asked, and polled while the TV is watched.
+    for (const fn of env.docListeners.get('visibilitychange') || []) fn();
+    await flush();
+    let dlg = env.body.querySelector('#streamhub-dialog');
+    assert.ok(dlg, 'asked on returning');
+    assert.ok(env.timers.length > before, 'polls while a TV is watched');
+    // Not yet: dismissed in the plugin.
+    dlg.children[1].children[0].click();
+    await flush();
+    assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/StreamHub/Tv/Sessions/s-2')));
+    // The poll does not ask it again on this page.
+    await env.timers[env.timers.length - 1].fn();
+    await flush();
+    dlg = env.body.querySelector('#streamhub-dialog');
+    assert.equal(dlg, null);
+  });
+
+  it('keeps the question when marking it failed, and polls on through a failed ask', async () => {
+    let pendingFails = false;
+    const calls = [];
+    const env = loadStreamHub({
+      readyState: 'complete',
+      session: { token: 'tok', userId: 'u-1' },
+      fetchHandler: async (url, init) => {
+        const method = (init && init.method) || 'GET';
+        calls.push({ url, method });
+        if (url.includes('/StreamHub/Settings')) return new Response(JSON.stringify(SETTINGS), { status: 200 });
+        if (url.includes('/StreamHub/Tv/Pending')) {
+          if (pendingFails) return new Response('', { status: 503 });
+          return new Response(
+            JSON.stringify({
+              Questions: [{ Session: 's-4', Id: 'm-1', Type: 'Movie', Name: 'A Film', Ended: true }],
+              Watching: true,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/UserPlayedItems/')) return new Response('', { status: 500 });
+        return new Response('{}', { status: 200 });
+      },
+    });
+    await flush();
+    for (const fn of env.docListeners.get('visibilitychange') || []) fn();
+    await flush();
+    env.body.querySelector('#streamhub-dialog').children[1].children[1].click();
+    await flush();
+    assert.equal(calls.some((c) => c.method === 'DELETE'), false, 'not marked: not forgotten');
+
+    pendingFails = true;
+    const polls = () => env.timers.filter((timer) => timer.ms === 15000);
+    const count = polls().length;
+    await polls().pop().fn();
+    await flush();
+    assert.equal(polls().length, count + 1, 'asked again after the plugin did not answer');
+  });
+
+  it('leaves a handoff of another user on this device for them', async () => {
+    const env = loadStreamHub({
+      readyState: 'complete',
+      session: { token: 'tok', userId: 'u-2' },
+      initialStorage: {
+        'streamhub-handoff': JSON.stringify({ id: 'm-1', type: 'Movie', name: 'A Film', seriesId: '', at: Date.now() - 60_000, user: 'u-1' }),
+      },
+      fetchHandler: async () => new Response('{}', { status: 200 }),
+    });
+    for (const fn of env.docListeners.get('visibilitychange') || []) fn();
+    await flush();
+    assert.equal(env.body.querySelector('#streamhub-dialog'), null);
+    assert.equal(env.storage.has('streamhub-handoff'), true);
+  });
+
+  it('a poll leaves a question without an app seen for the return', async () => {
+    const pending = {
+      Questions: [{ Session: 's-3', Id: 'm-1', Type: 'Movie', Name: 'A Film', SeriesId: null, Ended: false, Tv: 'Apple TV' }],
+      Watching: true,
+    };
+    const { env, clickPlay, buttons } = page({ pending });
+    await flush();
+    clickPlay();
+    buttons()[2].click(); // Apple TV
+    await flush();
+    const poll = env.timers.filter((timer) => timer.ms === 15000).pop();
+    await poll.fn();
+    await flush();
+    assert.equal(env.body.querySelector('#streamhub-dialog'), null, 'not asked by the poll');
+    assert.ok(env.timers.filter((timer) => timer.ms === 15000).length >= 2, 'polled again: still watched');
   });
 });

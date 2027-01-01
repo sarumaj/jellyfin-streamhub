@@ -31,11 +31,8 @@ public abstract class CatalogTitleController : ControllerBase
     protected (BaseItem? Item, Provider? Provider, ActionResult? Error) CatalogTitle(Guid itemId, PluginConfiguration config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var item = _library.GetItemById(itemId);
-        var user = User.FindFirst("Jellyfin-UserId")?.Value is { } userId && Guid.TryParse(userId, out var guid)
-            ? _users.GetUserById(guid)
-            : null;
-        if (item is null || user is null || !item.IsVisible(user))
+        var item = VisibleItem(itemId);
+        if (item is null)
         {
             return (null, null, NotFound("No such title."));
         }
@@ -44,5 +41,20 @@ public abstract class CatalogTitleController : ControllerBase
             ? config.Providers.FirstOrDefault(p => p.Key == key)
             : null;
         return provider is null ? (null, null, Conflict("Not a catalog title.")) : (item, provider, null);
+    }
+
+    /// <summary>The caller's user id (the session's).</summary>
+    /// <returns>It, or null without one.</returns>
+    protected Guid? CallerId()
+        => User.FindFirst("Jellyfin-UserId")?.Value is { } userId && Guid.TryParse(userId, out var guid) ? guid : null;
+
+    /// <summary>An item, if the caller sees it.</summary>
+    /// <param name="itemId">The item's id.</param>
+    /// <returns>It, or null.</returns>
+    protected BaseItem? VisibleItem(Guid itemId)
+    {
+        var item = _library.GetItemById(itemId);
+        var user = CallerId() is { } id ? _users.GetUserById(id) : null;
+        return item is null || user is null || !item.IsVisible(user) ? null : item;
     }
 }
