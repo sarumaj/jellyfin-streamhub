@@ -2,15 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tv-bridge: opens a title in a streaming provider's app on a TV, for StreamHub (a Jellyfin plugin).
 
-Usage: tv-bridge serve | pair <tv> | apps <tv> | launch <tv> <link-or-app> | discover
+Usage: tv-bridge serve | pair <tv> [airplay] | apps <tv> | launch <tv> <link-or-app> | discover
 (settings: $TV_BRIDGE_SETTINGS, the shared key: $TV_BRIDGE_TOKEN)
 
-- serve: the HTTP API StreamHub calls. POST /launch {tv, link, app} (with the header
+- serve: the HTTP API StreamHub calls. POST /launch {tv, link, app, watch} (with the header
   X-TV-Bridge-Token): wakes the TV and opens the link in the app that claims it, or the app alone
   (by its id) when there is no link or the TV refuses it; answers {"mode": "link" | "app"}. 409:
-  the TV is not paired; 504: it does not answer (off the network); 502: it refused. GET /health.
+  the TV is not paired; 504: it does not answer (off the network); 502: it refused. With watch:
+  true it also watches the TV until the app leaves it or the TV sleeps ({"watch": id}; GET
+  /watch/<id>: {state, reason, app}). GET /health.
 - pair: pairs with a TV once, with the PIN it shows (Android TV's remote protocol, Apple TV's
-  Companion protocol); the keys stay in the data directory.
+  Companion protocol); the keys stay in the data directory. "pair <tv> airplay": an Apple TV's
+  AirPlay too, optional, for seeing which app plays (the watch).
 - apps: an Apple TV's apps and their bundle ids (for StreamHub's providers). launch: a test.
   discover: the TVs found in the network now, and at which addresses.
 
@@ -34,6 +37,7 @@ import ipaddress
 import json
 import logging
 import os
+import secrets
 import sys
 import time
 import urllib.parse
@@ -50,7 +54,7 @@ from androidtvremote2 import (
     InvalidAuth,
 )
 from pyatv import conf, exceptions
-from pyatv.const import PowerState, Protocol
+from pyatv.const import DeviceState, FeatureName, FeatureState, PowerState, Protocol
 from zeroconf import ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
 
@@ -64,6 +68,13 @@ FRESH_SECONDS = 15 * 60
 ANDROID_SERVICE = "_androidtvremote2._tcp.local."
 # The pairing files a peer copies: the Android client's certificate and key, each Apple TV's state.
 KEY_FILES = ("android-cert.pem", "android-key.pem")
+# The watch after a launch: how long the app may be away (or the TV unreachable) before the
+# session counts as over, how long the app has to show up (an Apple TV reports an app only once it
+# plays), how often the watch looks at its state, and how long an ended watch is still answered.
+AWAY_SECONDS = 20
+APP_WINDOW_SECONDS = {"android": 60, "apple": 600}
+TICK_SECONDS = 5
+KEEP_SECONDS = 3600
 # What an Apple TV answers a command it cannot carry out with (pyatv has no common base).
 APPLE_REFUSALS = (
     exceptions.BlockedStateError,
@@ -121,6 +132,8 @@ class Settings:
     discover: bool = False
     peer_url: str = ""
     sync_seconds: int = 300
+    # The longest a watch after a launch lasts; 0: no watching.
+    watch_minutes: int = 240
 
     @classmethod
     def load(cls, path: Path) -> Settings:
@@ -144,6 +157,7 @@ class Settings:
             discover=discover,
             peer_url=peer,
             sync_seconds=max(30, int(raw.get("sync_seconds") or 300)),
+            watch_minutes=max(0, int(raw.get("watch_minutes", 240))),
         )
 
 
@@ -282,8 +296,9 @@ async def _android_remote(settings: Settings, tv: Tv) -> Any:
     return remote
 
 
-async def android_launch(settings: Settings, tv: Tv, target: Target) -> str:
-    """Wakes an Android TV and opens the link (or app); returns the mode used."""
+async def android_launch(settings: Settings, tv: Tv, target: Target, watch: Watch | None = None) -> str:
+    """Wakes an Android TV and opens the link (or app); returns the mode used. With a watch, the
+    connection stays open for it (android_watch)."""
     if not Path(_android_files(settings)[0]).exists():
         raise TvError(f"{tv.name}: not paired (tv-bridge pair {tv.name})", 409)
 
@@ -298,12 +313,21 @@ async def android_launch(settings: Settings, tv: Tv, target: Target) -> str:
         if remote.is_on is False:
             remote.send_key_command("KEYCODE_WAKEUP")
             await asyncio.sleep(WAKE_SECONDS)
+        if watch is not None:
+            # Before the launch: the app the TV reports next is the launch's (the library calls
+            # back on changes only).
+            remote.add_current_app_updated_callback(lambda app: watch.observe_app(app, time.time()))
         # An app link is handed to the app that claims it; the remote protocol says nothing back.
         remote.send_launch_app_command(target.value)
         # The command is buffered: give it time to leave before disconnecting.
         await asyncio.sleep(1)
-    finally:
+    except BaseException:
         remote.disconnect()
+        raise
+    if watch is None:
+        remote.disconnect()
+    else:
+        WATCHES.keep(asyncio.create_task(android_watch(remote, watch)))
     return target.mode
 
 
@@ -311,7 +335,9 @@ def _apple_state(settings: Settings, tv: Tv) -> Path:
     return settings.data_dir / f"apple-{tv.name}.json"
 
 
-async def _apple_config(settings: Settings, tv: Tv, loop: asyncio.AbstractEventLoop) -> Any:
+async def _apple_config(settings: Settings, tv: Tv, loop: asyncio.AbstractEventLoop, airplay: bool = False) -> Any:
+    """The Apple TV's configuration: its Companion service (and, with airplay, its AirPlay service,
+    which the scan must find) with the credentials paired."""
 
     stored: dict[str, Any] = {}
     if _apple_state(settings, tv).exists():
@@ -319,7 +345,8 @@ async def _apple_config(settings: Settings, tv: Tv, loop: asyncio.AbstractEventL
     # A unicast mDNS query to the TV: an Apple TV may not answer one from another network
     # (the tunnel), so without an answer the Companion service is configured by hand.
     address = await address_of(settings, tv)
-    found = await pyatv.scan(loop, hosts=[address], protocol=Protocol.Companion, timeout=5)
+    protocols = {Protocol.Companion, Protocol.AirPlay} if airplay else Protocol.Companion
+    found = await pyatv.scan(loop, hosts=[address], protocol=protocols, timeout=5)
     if found:
         config = found[0]
     else:
@@ -331,8 +358,17 @@ async def _apple_config(settings: Settings, tv: Tv, loop: asyncio.AbstractEventL
     return config
 
 
-async def apple_launch(settings: Settings, tv: Tv, target: Target) -> str:
-    """Wakes an Apple TV and opens the link (or app); returns the mode used."""
+def _airplay_credentials(settings: Settings, tv: Tv) -> str:
+    """An Apple TV's AirPlay credentials ("pair <tv> airplay"), or ''."""
+    try:
+        return str(json.loads(_apple_state(settings, tv).read_text(encoding="utf-8")).get("airplay_credentials") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+async def apple_launch(settings: Settings, tv: Tv, target: Target, watch: Watch | None = None) -> str:
+    """Wakes an Apple TV and opens the link (or app); returns the mode used. With a watch, the
+    connection stays open for it (apple_watch)."""
     if not _apple_state(settings, tv).exists():
         raise TvError(f"{tv.name}: not paired (tv-bridge pair {tv.name})", 409)
 
@@ -346,20 +382,29 @@ async def apple_launch(settings: Settings, tv: Tv, target: Target) -> str:
         raise TvError(f"{tv.name}: not reachable ({error})", 504) from error
     try:
         if atv.power.power_state == PowerState.Off:
-            await atv.power.turn_on(await_new_state=True)
+            # Companion cannot wait for the new state (pyatv raises NotImplementedError): a pause.
+            await atv.power.turn_on()
+            await asyncio.sleep(WAKE_SECONDS)
         try:
             await atv.apps.launch_app(target.value)
-            return target.mode
+            mode = target.mode
         except APPLE_REFUSALS:
             # tvOS refuses a link no app claims: the app alone, then.
             if target.mode != "link" or not target.app:
                 raise
             await atv.apps.launch_app(target.app)
-            return "app"
+            mode = "app"
     except APPLE_REFUSALS as error:
-        raise TvError(f"{tv.name}: {error}") from error
-    finally:
         await _close(atv)
+        raise TvError(f"{tv.name}: {error}") from error
+    except BaseException:
+        await _close(atv)
+        raise
+    if watch is None:
+        await _close(atv)
+    else:
+        WATCHES.keep(asyncio.create_task(apple_watch(settings, tv, atv, watch)))
+    return mode
 
 
 async def _close(atv: Any) -> None:
@@ -367,15 +412,17 @@ async def _close(atv: Any) -> None:
     await asyncio.gather(*tasks)
 
 
-async def launch(settings: Settings, tv: Tv, target: Target) -> str:
-    """Opens the target on the TV; returns "link" or "app" (what was opened)."""
+async def launch(settings: Settings, tv: Tv, target: Target, watch: Watch | None = None) -> str:
+    """Opens the target on the TV; returns "link" or "app" (what was opened). With a watch, the TV
+    is watched afterwards (in the background)."""
     if tv.kind == "android":
-        return await android_launch(settings, tv, target)
-    return await apple_launch(settings, tv, target)
+        return await android_launch(settings, tv, target, watch)
+    return await apple_launch(settings, tv, target, watch)
 
 
-async def pair(settings: Settings, tv: Tv) -> None:
-    """Pairs with the TV, asking for the PIN it shows."""
+async def pair(settings: Settings, tv: Tv, protocol: str = "") -> None:
+    """Pairs with the TV, asking for the PIN it shows ("airplay": an Apple TV's AirPlay, which
+    the watch uses to see which app plays)."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     if tv.kind == "android":
         remote = await _android_remote(settings, tv)
@@ -386,17 +433,26 @@ async def pair(settings: Settings, tv: Tv) -> None:
         return
 
     loop = asyncio.get_running_loop()
-    config = await _apple_config(settings, tv, loop)
+    airplay = protocol == "airplay"
+    config = await _apple_config(settings, tv, loop, airplay)
+    path = _apple_state(settings, tv)
+    if airplay and not path.exists():
+        raise TvError(f"{tv.name}: pair it first (tv-bridge pair {tv.name})", 409)
+    if airplay and config.get_service(Protocol.AirPlay) is None:
+        raise TvError(f"{tv.name}: its AirPlay service does not answer here (another network?)", 504)
     # pyatv.pair's keyword arguments are untyped.
-    pairing: Any = await getattr(pyatv, "pair")(config, Protocol.Companion, loop)
+    pairing: Any = await getattr(pyatv, "pair")(config, Protocol.AirPlay if airplay else Protocol.Companion, loop)
     try:
         await pairing.begin()
         pairing.pin(int(input(f"The PIN {tv.label} shows: ").strip()))
         await pairing.finish()
         if not pairing.has_paired:
             raise TvError(f"{tv.name}: the pairing failed")
-        state = {"identifier": config.identifier, "credentials": pairing.service.credentials}
-        path = _apple_state(settings, tv)
+        if airplay:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            state["airplay_credentials"] = pairing.service.credentials
+        else:
+            state = {"identifier": config.identifier, "credentials": pairing.service.credentials}
         path.write_text(json.dumps(state), encoding="utf-8")
         path.chmod(0o600)
         print(f"{tv.name}: paired")
@@ -413,6 +469,263 @@ async def apple_apps(settings: Settings, tv: Tv) -> list[tuple[str, str]]:
         return sorted((str(app.name or ""), app.identifier) for app in await atv.apps.app_list())
     finally:
         await _close(atv)
+
+
+# --- The watch: when the title's app leaves the TV -------------------------------------------
+
+
+@dataclasses.dataclass
+class Watch:
+    """A launch's watch: whether the app opened for it is still on the TV. Fed by the TV's pushed
+    updates (the foreground or playing app, power, the connection), ticked by the clock; it ends
+    when the app has been away AWAY_SECONDS, the TV sleeps, the connection stays lost, another
+    launch on the TV replaces it, or after its limit.
+
+    sees_app: whether the TV reports its app (the watch then tells when the title's app left);
+    without, only standby ends it. An app the TV has not reported within the window leaves it
+    seeing none."""
+
+    id: str
+    tv: str
+    app: str  # the app to watch; '' takes the first the TV reports
+    started: float
+    limit: float
+    window: float
+    sees_app: bool
+    state: str = "watching"
+    reason: str = ""
+    seen: bool = False
+    away_since: float | None = None
+    lost_since: float | None = None
+    ended_at: float = 0.0
+
+    @property
+    def watching(self) -> bool:
+        """Whether it has not ended."""
+        return self.state == "watching"
+
+    def end(self, reason: str, now: float) -> None:
+        """Ends it (once: the first reason stays)."""
+        if self.watching:
+            self.state, self.reason, self.ended_at = "ended", reason, now
+            LOG.info("%s: watch ended (%s)", self.tv, reason)
+
+    def observe_app(self, app: str | None, now: float) -> None:
+        """The TV's app now (None or '': none, or nothing plays)."""
+        if not self.watching:
+            return
+        if app and not self.app:
+            self.app = app
+        if app and app == self.app:
+            self.seen, self.away_since = True, None
+        elif self.seen and self.away_since is None:
+            self.away_since = now
+
+    def observe_power(self, on: bool, now: float) -> None:
+        """The TV's power: off (standby) ends the watch."""
+        if not on:
+            self.end("standby", now)
+
+    def observe_connection(self, up: bool, now: float) -> None:
+        """The connection to the TV: lost longer than AWAY_SECONDS ends the watch."""
+        if up:
+            self.lost_since = None
+        elif self.lost_since is None:
+            self.lost_since = now
+
+    def tick(self, now: float) -> None:
+        """What time alone decides."""
+        if not self.watching:
+            return
+        if self.away_since is not None and now - self.away_since >= AWAY_SECONDS:
+            self.end("app", now)
+        elif self.lost_since is not None and now - self.lost_since >= AWAY_SECONDS:
+            self.end("lost", now)
+        elif now - self.started >= self.limit:
+            self.end("timeout", now)
+        elif self.sees_app and not self.seen and now - self.started >= self.window:
+            self.sees_app = False
+
+    def as_json(self) -> dict[str, Any]:
+        """The API's answer: {state: watching | ended, reason, app: whether it sees the app}."""
+        return {"state": self.state, "reason": self.reason, "app": self.sees_app}
+
+
+class Watches:
+    """The watches, by id: one per TV at a time (a new launch there replaces the one before)."""
+
+    def __init__(self) -> None:
+        self.by_id: dict[str, Watch] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def start(self, settings: Settings, tv: Tv, app: str, now: float | None = None) -> Watch:
+        """A new watch of a TV, for an app ('' : the first reported). It replaces the TV's watch
+        before it once the launch opened something (commit)."""
+        stamp = time.time() if now is None else now
+        self.prune(stamp)
+        watch = Watch(
+            id=secrets.token_urlsafe(18),
+            tv=tv.name,
+            app=app,
+            started=stamp,
+            limit=settings.watch_minutes * 60.0,
+            window=float(APP_WINDOW_SECONDS[tv.kind]),
+            # An Android TV reports its app (the remote protocol's IME messages); an Apple TV only
+            # with AirPlay paired (apple_watch decides).
+            sees_app=tv.kind == "android" or bool(_airplay_credentials(settings, tv)),
+        )
+        self.by_id[watch.id] = watch
+        return watch
+
+    def commit(self, watch: Watch, now: float | None = None) -> None:
+        """The launch opened something: the TV's other watches end (replaced)."""
+        stamp = time.time() if now is None else now
+        for other in self.by_id.values():
+            if other.tv == watch.tv and other is not watch:
+                other.end("replaced", stamp)
+
+    def get(self, watch_id: str, now: float | None = None) -> Watch | None:
+        """A watch by its id, ticked (none once forgotten)."""
+        self.prune(time.time() if now is None else now)
+        return self.by_id.get(watch_id)
+
+    def drop(self, watch_id: str) -> None:
+        """Forgets a watch (its launch failed); its task, if any, stops with it."""
+        watch = self.by_id.pop(watch_id, None)
+        if watch is not None:
+            watch.end("failed", time.time())
+
+    def prune(self, now: float) -> None:
+        """Forgets watches ended longer than KEEP_SECONDS ago."""
+        for watch in list(self.by_id.values()):
+            watch.tick(now)
+            if not watch.watching and now - watch.ended_at >= KEEP_SECONDS:
+                del self.by_id[watch.id]
+
+    def keep(self, task: asyncio.Task[None]) -> None:
+        """Holds a watch's task until it ends (asyncio keeps only weak references)."""
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+
+WATCHES = Watches()
+
+
+async def _until_ended(watch: Watch) -> None:
+    while watch.watching:
+        await asyncio.sleep(TICK_SECONDS)
+        watch.tick(time.time())
+
+
+async def android_watch(remote: Any, watch: Watch) -> None:
+    """Feeds a watch from an Android TV's remote connection (androidtvremote2's callbacks: the
+    foreground app, power, availability; it reconnects by itself), until the watch ends. An
+    unexpected error ends the watch as lost."""
+    try:
+        # The app's callback is in place since before the launch (android_launch).
+        remote.add_is_on_updated_callback(lambda on: watch.observe_power(on, time.time()))
+        remote.add_is_available_updated_callback(lambda up: watch.observe_connection(up, time.time()))
+        remote.keep_reconnecting()
+        # The app in front now, when it is the one to watch (a link's app, not known, is the next
+        # one the TV reports).
+        if watch.app and remote.current_app:
+            watch.observe_app(remote.current_app, time.time())
+        if remote.is_on is False:
+            watch.observe_power(False, time.time())
+        await _until_ended(watch)
+    except Exception:  # pylint: disable=broad-exception-caught
+        LOG.exception("%s: the watch failed", watch.tv)
+        watch.end("lost", time.time())
+    finally:
+        remote.disconnect()
+
+
+class _AppleListener:
+    """pyatv's listeners for a watch (power, the connection, what plays). pyatv holds listeners
+    by weak reference: apple_watch keeps this one."""
+    # pylint: disable=missing-function-docstring
+
+    def __init__(self, watch: Watch, atv: Any = None) -> None:
+        self.watch = watch
+        self.atv = atv
+
+    def powerstate_update(self, old_state: PowerState, new_state: PowerState) -> None:
+        del old_state
+        if new_state == PowerState.Off:
+            self.watch.observe_power(False, time.time())
+
+    def connection_lost(self, exception: Exception) -> None:
+        del exception
+        self.watch.end("lost", time.time())
+
+    def connection_closed(self) -> None:
+        self.watch.end("lost", time.time())
+
+    def playstatus_update(self, updater: Any, playstatus: Any) -> None:
+        del updater
+        app = self.atv.metadata.app if self.atv is not None else None
+        playing = playstatus.device_state in (DeviceState.Loading, DeviceState.Playing, DeviceState.Paused, DeviceState.Seeking)
+        self.watch.observe_app(app.identifier if app is not None and playing else None, time.time())
+
+    def playstatus_error(self, updater: Any, exception: Exception) -> None:
+        del updater
+        LOG.debug("%s: play status: %s", self.watch.tv, exception)
+
+
+async def _apple_media(settings: Settings, tv: Tv, credentials: str) -> Any:
+    """A connection with an Apple TV's Companion and AirPlay credentials, and so MRP (through
+    AirPlay's tunnel, tvOS 15 or later): what plays, pushed."""
+    loop = asyncio.get_running_loop()
+    config = await _apple_config(settings, tv, loop, airplay=True)
+    if not config.set_credentials(Protocol.AirPlay, credentials):
+        raise exceptions.NoServiceError("no AirPlay service")
+    atv = await asyncio.wait_for(pyatv.connect(config, loop), CONNECT_SECONDS)
+    if atv.features.get_feature(FeatureName.App).state == FeatureState.Unsupported:
+        await _close(atv)
+        raise exceptions.NotSupportedError("no remote control tunnel (MRP)")
+    return atv
+
+
+async def apple_watch(settings: Settings, tv: Tv, atv: Any, watch: Watch) -> None:
+    """Feeds a watch from an Apple TV until it ends: power (Companion's pushed SystemStatus) and
+    the connection, always; which app plays (MRP's push updates) where AirPlay is paired, over a
+    new connection with both credentials that replaces the launch's. Without AirPlay, or when that
+    connection fails, only standby ends the watch; an unexpected error ends it as lost."""
+    listener = _AppleListener(watch, atv)
+    try:
+        atv.power.listener = listener
+        atv.listener = listener
+        credentials = _airplay_credentials(settings, tv)
+        if credentials:
+            try:
+                media = await _apple_media(settings, tv, credentials)
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                # Expired credentials, no AirPlay answer, no tunnel: the launch's connection stays.
+                LOG.warning("%s: which app plays is not seen (%s)", tv.name, error)
+                watch.sees_app = False
+            else:
+                # The launch's connection goes; the new one reports power and the connection too.
+                old, atv = atv, media
+                listener = _AppleListener(watch, atv)
+                atv.power.listener = listener
+                atv.listener = listener
+                # Closing the old one is no connection lost for the watch.
+                old.power.listener = None
+                old.listener = None
+                await _close(old)
+        else:
+            watch.sees_app = False
+        if watch.sees_app:
+            atv.push_updater.listener = listener
+            atv.push_updater.start()
+        await _until_ended(watch)
+    except Exception:  # pylint: disable=broad-exception-caught
+        LOG.exception("%s: the watch failed", watch.tv)
+        watch.end("lost", time.time())
+    finally:
+        watch.end("lost", time.time())
+        await _close(atv)
+        del listener
 
 
 # --- The peer: what one tv-bridge hands another -------------------------------------------------
@@ -542,6 +855,7 @@ def authorized(request: web.Request, token: str) -> bool:
 
 def make_app(settings: Settings, token: str) -> web.Application:
     """The API: /health, and /launch for StreamHub."""
+    locks: dict[str, asyncio.Lock] = {}
 
     async def health(_: web.Request) -> web.Response:
         return web.Response(text="ok")
@@ -562,13 +876,33 @@ def make_app(settings: Settings, token: str) -> web.Application:
             raise web.HTTPBadRequest(text=str(error)) from error
         if target is None:
             raise web.HTTPBadRequest(text="a link or an app")
-        try:
-            mode = await launch(settings, tv, target)
-        except TvError as error:
-            LOG.warning("%s: %s", tv.name, error)
-            return web.json_response({"error": str(error)}, status=error.status)
+        wanted = body.get("watch") is True and settings.watch_minutes > 0
+        # One launch per TV at a time: the watch that stays is the last launch's.
+        async with locks.setdefault(tv.name, asyncio.Lock()):
+            watch = WATCHES.start(settings, tv, target.app or ("" if target.mode == "link" else target.value)) if wanted else None
+            try:
+                mode = await (launch(settings, tv, target, watch) if watch else launch(settings, tv, target))
+            except TvError as error:
+                if watch:
+                    WATCHES.drop(watch.id)
+                LOG.warning("%s: %s", tv.name, error)
+                return web.json_response({"error": str(error)}, status=error.status)
+            except BaseException:
+                if watch:
+                    WATCHES.drop(watch.id)
+                raise
+            if watch:
+                WATCHES.commit(watch)
         LOG.info("opened on %s (%s)", tv.name, mode)
-        return web.json_response({"mode": mode})
+        return web.json_response({"mode": mode, "watch": watch.id} if watch else {"mode": mode})
+
+    async def watch_request(request: web.Request) -> web.Response:
+        if not authorized(request, token):
+            raise web.HTTPUnauthorized(text="no or a wrong X-TV-Bridge-Token")
+        watch = WATCHES.get(request.match_info["id"])
+        if watch is None:
+            raise web.HTTPNotFound(text="no such watch")
+        return web.json_response(watch.as_json())
 
     async def state(request: web.Request) -> web.Response:
         if not authorized(request, token):
@@ -590,6 +924,7 @@ def make_app(settings: Settings, token: str) -> web.Application:
         [
             web.get("/health", health),
             web.post("/launch", launch_request),
+            web.get("/watch/{id}", watch_request),
             web.get("/state", state),
             web.get("/status", status),
             web.get("/metrics", metrics),
@@ -636,7 +971,10 @@ def main(argv: list[str]) -> int:
     tv = settings.tvs[argv[1]]
     try:
         if argv[0] == "pair":
-            asyncio.run(pair(settings, tv))
+            if argv[2:] not in ([], ["airplay"]) or (argv[2:] and tv.kind != "apple"):
+                print("pair <tv> [airplay]: airplay for an Apple TV only", file=sys.stderr)
+                return 2
+            asyncio.run(pair(settings, tv, argv[2] if len(argv) > 2 else ""))
         elif argv[0] == "apps":
             if tv.kind != "apple":
                 print("Android TV lists no apps: the ids are in the Play Store's addresses (id=...)")
