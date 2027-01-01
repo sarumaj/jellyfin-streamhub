@@ -8,6 +8,8 @@ section.
 
 ## Unreleased
 
+## 0.9.0 - 2027-01-01
+
 ### Added
 
 - **Play on TV:** the TV chosen last (per user, on the device) comes first next time,
@@ -25,6 +27,10 @@ section.
 
 - **tv-bridge:** waking a sleeping Apple TV no longer fails (Companion cannot wait for the new
   power state in pyatv): it wakes it, then waits a moment.
+
+### Dependencies
+
+- update docker.io/library/python:3.15.3-slim-trixie docker digest to 0f67aa5
 
 ## 0.8.0 - 2026-12-29
 
