@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.9.0.0",
+        "changelog": "\n### Added\n\n- **Play on TV:** the TV chosen last (per user, on the device) comes first next time,\n  preselected; *Stop suggesting \u2026* forgets it.\n- **Play on TV:** the question *Did you watch \u2026?* when the title's app left the TV or the TV went\n  to standby, without reopening Jellyfin: tv-bridge watches the TV after the launch (Android TV:\n  the app in front and the power; Apple TV: the power, and what plays with AirPlay paired too),\n  the plugin keeps each user's question until answered (`GET /StreamHub/Tv/Pending`, `DELETE\n  /StreamHub/Tv/Sessions/{id}`), and the open page asks every 15 seconds, else the next time\n  Jellyfin opens. Where the TV reports no app, the question comes on returning, as before.\n- **tv-bridge:** `\"watch\": true` on `/launch` and `GET /watch/<id>`; `watch_minutes` (240, `0`:\n  off); `tv-bridge pair <apple tv> airplay` for the Apple TV's app.\n\n### Fixed\n\n- **tv-bridge:** waking a sleeping Apple TV no longer fails (Companion cannot wait for the new\n  power state in pyatv): it wakes it, then waits a moment.\n\n### Dependencies\n\n- update docker.io/library/python:3.15.3-slim-trixie docker digest to 0f67aa5",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://git.ciepiela.org/dawid/jellyfin-streamhub/releases/download/v0.9.0/jellyfin-streamhub_0.9.0.zip",
+        "checksum": "3f2f46c54e52f46f95e1d8b389319d0f",
+        "timestamp": "2027-01-01T19:08:06Z"
+      },
+      {
         "version": "0.8.0.0",
         "changelog": "\n### Added\n\n- **share links:** the programs of share links with an access code (JW Stream's) in a library\n  while the link works: links entered in the settings (any number, a label and best quality\n  each, checked on save, editable at any time, codes never shown again), optionally seeded once\n  each from a file (`STREAMHUB_SHARE_LINKS_FILE`); signed MP4 addresses at each play; an expired link is marked and\n  its programs leave the library; a program can be saved into a library of its own.\n- **feeds:** an item's `duration` (seconds) goes into its NFO and gives its video a length.",
         "targetAbi": "12.4.0.0",
