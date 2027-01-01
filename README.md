@@ -26,7 +26,11 @@ from the German Mediathek work; releases come from the release bot ([Releases](#
 - **Play on TV** (with [tv-bridge](tv-bridge/README.md), a small container in the home network):
   Play asks where; on an Android TV, Google TV or Apple TV the provider's app opens with the
   title (its page where the provider has a link, else the app). A TV that does not answer offers
-  the phone, to cast from.
+  the phone, to cast from. The TV chosen last comes first next time, preselected
+  ([Play on TV](#play-on-tv)).
+- **The phone as the remote:** where tv-bridge sees the TV's app, the question *Did you watch
+  …?* comes when the provider's app left the TV or the TV went to standby: on the phone's open
+  Jellyfin page, else the next time Jellyfin opens.
 - **Mediathek** (Germany, optional): an ARD or ZDF title of the catalog gets *Save from the
   Mediathek*, which lists its videos there now (MediathekViewWeb's index; clips, audio
   description and sign language left out). A chosen one is downloaded in the background with its
@@ -88,6 +92,39 @@ how they ended, what they wrote, ended, removed and marked, with their notes and
 **Sync now**, which starts the sync at once unless it runs already. The same is in the API for
 administrators: `GET /StreamHub/Catalog/Status` and `POST /StreamHub/Catalog/Sync`. The runs are
 kept in `catalog-runs.json` in the plugin's data folder; an error is kept without the TMDB key.
+
+## Play on TV
+
+With tv-bridge and TVs in the settings, **Play** on a catalog title asks where: *On this device*
+or one of the TVs. The TV chosen last on this device (the browser, or the app) comes first,
+preselected, for one tap; *On this device* and the other TVs stay one tap away, and *Stop
+suggesting …* forgets the choice. It is kept per user, in the web client's storage.
+
+After *Play on TV*, tv-bridge watches the TV where it can, and the plugin keeps the question *Did
+you watch …?* for the user who pressed Play (only theirs: each question is looked up with the
+user's own session):
+
+| The TV                                       | The question comes                                                         |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| Android TV, Google TV                        | once the provider's app left the screen for 20 seconds, or the TV slept    |
+| Apple TV, AirPlay paired too (optional)      | once the app stopped playing for 20 seconds, or the Apple TV slept         |
+| Apple TV, Companion only                     | on returning to Jellyfin (20 seconds or later), or once the Apple TV slept |
+| A TV that reports no app, an older tv-bridge | on returning to Jellyfin (20 seconds or later), as before the watch        |
+
+- While the Jellyfin page is open (the phone unlocked), it asks the plugin every 15 seconds and
+  shows the question there. A locked phone, or a closed app: the question waits, and comes the
+  next time Jellyfin opens, on any of the user's devices.
+- *Watched* marks the title (for a series, the next episode), *Not yet* dismisses it; either way
+  the plugin forgets it (after *Watched* only once the mark is saved). A new *Play on TV*
+  replaces the user's last question, a new launch on the same TV ends that TV's watch, and a
+  question is forgotten after a day.
+- A watch lasts 4 hours at most (tv-bridge's `watch_minutes`), and the plugin waits 6 hours at
+  most for tv-bridge to say it ended: after that, or when tv-bridge no longer knows the watch
+  (restarted), the question is asked anyway. tv-bridge's setting `"watch_minutes": 0` turns the
+  watch off.
+- The plugin asks tv-bridge about a watch at most every 10 seconds, whoever asks it. The sessions
+  are kept in `tv-sessions.json` in the plugin's data folder. The endpoints (signed in, the
+  caller's own sessions only): `GET /StreamHub/Tv/Pending`, `DELETE /StreamHub/Tv/Sessions/{id}`.
 
 ## Settings
 

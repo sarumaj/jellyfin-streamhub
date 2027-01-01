@@ -6,7 +6,11 @@
  * - The handoff: "play" on a catalog title (a placeholder the plugin's catalog sync made) opens
  *   the title in the provider's app or site instead. With TVs (tv-bridge), it first asks where:
  *   on a TV, the provider's app opens there; a TV that does not answer offers the device.
- * - On returning, the question whether it was watched; "Watched" marks it in Jellyfin.
+ * - On returning, the question whether it was watched; "Watched" marks it in Jellyfin. The TV
+ *   chosen last (per user, on this device) comes first next time, preselected.
+ * - On a TV that tv-bridge watches, the question comes when the app left the TV or the TV went
+ *   to standby: on the open page (it asks the plugin every POLL_MS while a TV is watched), else
+ *   the next time Jellyfin opens. The plugin keeps these questions per user until answered.
  * - A Mediathek title (ARD, ZDF), where enabled: "Save" lists its videos there, and a chosen one
  *   is fetched into the library.
  * - A feed's video or a share link's program, where enabled: "Save to the library" downloads it
@@ -28,6 +32,9 @@
   const PENDING_MAX_MS = 24 * 3600 * 1000;
   // Back sooner than this: probably the app did not open; nothing to ask.
   const RETURN_MIN_MS = 20 * 1000;
+  // The TV chosen last, per user (its name); how often an open page asks about a watched TV.
+  const LAST_TV = 'streamhub-tv';
+  const POLL_MS = 15 * 1000;
   // The tag catalog sync gives a title no provider offers any more.
   const ENDED = 'streamhub:ended';
   const PLAY = '[data-action="resume"],[data-action="play"],.btnPlay,.btnResume';
@@ -46,6 +53,7 @@
       cancel: 'Cancel',
       onTv: 'Opening {provider} on {tv}',
       onTvSearch: '{provider} is open on {tv}: search for {title} there',
+      forget: 'Stop suggesting {tv}',
       tvFailed: '{tv} did not answer. Open it on this device and cast it to the TV?',
       openHere: 'Open here',
       save: 'Save from the Mediathek',
@@ -71,6 +79,7 @@
       cancel: 'Abbrechen',
       onTv: '{provider} wird auf {tv} geöffnet',
       onTvSearch: '{provider} ist auf {tv} offen: such dort nach {title}',
+      forget: '{tv} nicht mehr vorschlagen',
       tvFailed: '{tv} antwortet nicht. Auf diesem Gerät öffnen und zum Fernseher streamen?',
       openHere: 'Hier öffnen',
       save: 'Aus der Mediathek speichern',
@@ -96,6 +105,7 @@
       cancel: 'Anuluj',
       onTv: 'Otwieranie {provider} na {tv}',
       onTvSearch: '{provider} jest otwarty na {tv}: wyszukaj tam {title}',
+      forget: 'Nie proponuj już {tv}',
       tvFailed: '{tv} nie odpowiada. Otworzyć na tym urządzeniu i przesłać na telewizor?',
       openHere: 'Otwórz tutaj',
       save: 'Zapisz z Mediathek',
@@ -208,6 +218,7 @@
       name: item.Name,
       seriesId: item.SeriesId || (item.Type === 'Series' ? item.Id : ''),
       at: Date.now(),
+      user: (session() || {}).userId || '',
     };
     store('localStorage', PENDING, JSON.stringify(pending));
   }
@@ -226,7 +237,12 @@
     });
   }
 
-  // With TVs: where to watch. The device stays the fallback.
+  // The TV chosen last on this device, per user (a shared tablet): one of today's TVs, or none.
+  const lastTvKey = () => `${LAST_TV}:${(session() || {}).userId || ''}`;
+  const lastTv = (tvs) => tvs.find((tv) => tv.Name === store('localStorage', lastTvKey()));
+
+  // With TVs: where to watch. The device stays the fallback; the TV chosen last comes first,
+  // preselected, with a way to forget it.
   function choose(item) {
     const provider = providerOf(item);
     const tvs = settings.Tvs || [];
@@ -235,10 +251,28 @@
       return;
     }
     const title = quote(item.SeriesName || item.Name || '');
-    dialog(t('where', { title }), [
-      [t('here'), () => handoff(item)],
-      ...tvs.map((tv) => [tv.Label, () => playOnTv(item, provider, tv)]),
-    ]);
+    const last = lastTv(tvs);
+    const onTv = (tv) => [
+      tv.Label,
+      () => {
+        store('localStorage', lastTvKey(), tv.Name);
+        playOnTv(item, provider, tv);
+      },
+    ];
+    const here = [t('here'), () => handoff(item)];
+    if (!last) {
+      dialog(t('where', { title }), [here, ...tvs.map(onTv)]);
+      return;
+    }
+    const forget = [
+      t('forget', { tv: last.Label }),
+      () => {
+        store('localStorage', lastTvKey(), null);
+        choose(item);
+      },
+    ];
+    const actions = [onTv(last), here, ...tvs.filter((tv) => tv !== last).map(onTv), forget];
+    dialog(t('where', { title }), actions, { primary: 0, quiet: actions.length - 1 });
   }
 
   async function playOnTv(item, provider, tv) {
@@ -253,7 +287,9 @@
     if (response && response.ok) {
       const result = await response.json();
       if ((result.Mode || result.mode) === 'app') toast(t('onTvSearch', { provider: provider.Name, tv: tv.Label, title }));
-      remember(item);
+      // The plugin keeps the question (asked when the TV says the app closed, or on returning).
+      if (result.Session || result.session) pollTv();
+      else remember(item);
       return;
     }
     // Asked again, as a click: a browser opens a new window only from one.
@@ -428,6 +464,49 @@
 
   // --- Back from the provider: was it watched? -------------------------------------------------
 
+  const userNow = () => (session() || {}).userId || '';
+
+  // The question about one title (a series: its next episode not yet watched), for the user
+  // signed in now; done() once answered (after "Watched" marked it). Returns whether it was asked.
+  async function ask(pending, done) {
+    const user = userNow();
+    let target = { id: pending.id, title: pending.name };
+    if (pending.type === 'Series' || pending.type === 'Season') {
+      try {
+        const query = new URLSearchParams({ seriesId: pending.seriesId, userId: user, limit: '1' });
+        const next = ((await api(`/Shows/NextUp?${query}`)).Items || [])[0];
+        if (!next) {
+          if (userNow() === user) done();
+          return false;
+        }
+        const code = `S${String(next.ParentIndexNumber).padStart(2, '0')}E${String(next.IndexNumber).padStart(2, '0')}`;
+        target = { id: next.Id, title: `${next.SeriesName} ${code} ${quote(next.Name)}` };
+      } catch (_) {
+        return false;
+      }
+    }
+    // Another user signed in meanwhile (a shared device): not theirs to see.
+    if (!user || userNow() !== user || document.getElementById('streamhub-dialog')) return false;
+    dialog(t('watched', { title: target.title }), [
+      [t('no'), () => userNow() === user && done()],
+      [
+        t('yes'),
+        async () => {
+          if (userNow() !== user) return;
+          try {
+            await api(`/UserPlayedItems/${target.id}?userId=${user}`, { method: 'POST' });
+          } catch (_) {
+            return; /* not marked: asked again on the next return */
+          }
+          done();
+          toast(t('marked'));
+        },
+      ],
+    ]);
+    return true;
+  }
+
+  // Back in Jellyfin (or it opened): the handoff of this device, else a TV's question.
   async function askWatched() {
     let pending;
     try {
@@ -435,44 +514,61 @@
     } catch (_) {
       pending = null;
     }
-    if (!pending || !session() || document.getElementById('streamhub-dialog')) return;
+    if (!session() || document.getElementById('streamhub-dialog')) return;
+    // A handoff of another user on this device waits for them.
+    if (!pending || (pending.user && pending.user !== userNow())) {
+      if ((await askTv(true)) !== false) pollTv();
+      return;
+    }
     const age = Date.now() - pending.at;
     if (age > PENDING_MAX_MS) {
       store('localStorage', PENDING, null);
       return;
     }
     if (age < RETURN_MIN_MS) return;
-    let target = { id: pending.id, title: pending.name };
-    if (pending.type === 'Series' || pending.type === 'Season') {
-      // A series: the next episode not yet watched.
-      try {
-        const query = new URLSearchParams({ seriesId: pending.seriesId, userId: session().userId, limit: '1' });
-        const next = ((await api(`/Shows/NextUp?${query}`)).Items || [])[0];
-        if (!next) {
-          store('localStorage', PENDING, null);
-          return;
-        }
-        const code = `S${String(next.ParentIndexNumber).padStart(2, '0')}E${String(next.IndexNumber).padStart(2, '0')}`;
-        target = { id: next.Id, title: `${next.SeriesName} ${code} ${quote(next.Name)}` };
-      } catch (_) {
-        return;
-      }
+    await ask(pending, () => store('localStorage', PENDING, null));
+  }
+
+  // --- A TV's question: the plugin knows when the app left the TV ------------------------------
+
+  // Asked on this page already (each once: answering forgets it in the plugin).
+  const askedTv = new Set();
+  let tvTimer = 0;
+  let tvFailures = 0;
+  // An open page stops asking after this many failed asks in a row (the plugin away): it asks
+  // again on the next return.
+  const POLL_FAILURES = 20;
+
+  // The plugin's questions for this user: one whose watch ended, or (returning) any. Returns
+  // whether a TV is still watched (then the page asks again), null when the plugin did not answer.
+  async function askTv(returning) {
+    if (!(await loadSettings()) || !(settings.Tvs || []).length) return false;
+    const user = userNow();
+    if (!user) return false;
+    let pending;
+    try {
+      pending = await api('/StreamHub/Tv/Pending');
+    } catch (_) {
+      return null;
     }
-    dialog(t('watched', { title: target.title }), [
-      [t('no'), () => store('localStorage', PENDING, null)],
-      [
-        t('yes'),
-        async () => {
-          store('localStorage', PENDING, null);
-          try {
-            await api(`/UserPlayedItems/${target.id}?userId=${session().userId}`, { method: 'POST' });
-            toast(t('marked'));
-          } catch (_) {
-            /* the question comes back with the next handoff */
-          }
-        },
-      ],
-    ]);
+    if (userNow() !== user) return false;
+    const question = (pending.Questions || []).find((q) => !askedTv.has(q.Session) && (returning || q.Ended));
+    if (question && !document.getElementById('streamhub-dialog')) {
+      const dismiss = () => api(`/StreamHub/Tv/Sessions/${encodeURIComponent(question.Session)}`, { method: 'DELETE' }).catch(() => {});
+      const asked = await ask({ id: question.Id, type: question.Type, name: question.Name, seriesId: question.SeriesId || '' }, dismiss);
+      if (asked) askedTv.add(question.Session);
+    }
+    return Boolean(pending.Watching);
+  }
+
+  // While a TV is watched: ask every POLL_MS (a locked phone's page pauses; it asks on return).
+  function pollTv() {
+    window.clearTimeout(tvTimer);
+    tvTimer = window.setTimeout(async () => {
+      const watching = await askTv(false);
+      tvFailures = watching === null ? tvFailures + 1 : 0;
+      if (watching || (watching === null && tvFailures < POLL_FAILURES)) pollTv();
+    }, POLL_MS);
   }
 
   // --- Small UI ---------------------------------------------------------------------------------
@@ -489,7 +585,9 @@
       .streamhub-dialog div { display: flex; gap: .6em; justify-content: flex-end; flex-wrap: wrap; }
       .streamhub-dialog button { font: inherit; padding: .5em 1.1em; border-radius: 4px; border: 0;
         background: #333; color: #fff; cursor: pointer; }
-      .streamhub-dialog button:last-child { background: #00a4dc; }
+      .streamhub-dialog button.streamhub-primary { background: #00a4dc; }
+      .streamhub-dialog button.streamhub-quiet { background: transparent; text-decoration: underline;
+        opacity: .75; flex-basis: 100%; text-align: right; padding: .2em 0; }
       .streamhub-source { opacity: .75; font-size: .9em; margin: .4em 0 0; }
       .streamhub-save { font: inherit; margin-left: .4em; padding: .2em .8em; border-radius: 4px;
         border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
@@ -509,7 +607,10 @@
     window.setTimeout(() => el.remove(), 4000);
   }
 
-  function dialog(text, actions, list = false) {
+  // options: true (a list) or {list, primary: the button to preselect (default: the last),
+  // quiet: a button shown as a link}.
+  function dialog(text, actions, options = {}) {
+    const { list = false, primary = actions.length - 1, quiet = -1 } = typeof options === 'boolean' ? { list: options } : options;
     const el = document.createElement('div');
     el.id = 'streamhub-dialog';
     el.className = list ? 'streamhub-dialog streamhub-list' : 'streamhub-dialog';
@@ -517,10 +618,12 @@
     const p = document.createElement('p');
     p.textContent = text;
     const row = document.createElement('div');
-    for (const [label, action] of actions) {
+    for (const [index, [label, action]] of actions.entries()) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
+      if (index === primary) button.className = 'streamhub-primary';
+      if (index === quiet) button.className = 'streamhub-quiet';
       button.addEventListener('click', () => {
         if (!list || button === row.lastChild) el.remove();
         else {
@@ -533,7 +636,7 @@
     }
     el.append(p, row);
     document.body.appendChild(el);
-    row.lastChild.focus();
+    row.children[primary].focus();
   }
 
   // --- HLS direct play --------------------------------------------------------------------------

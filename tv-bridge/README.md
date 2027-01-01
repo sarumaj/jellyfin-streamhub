@@ -10,6 +10,9 @@ Jellyfin plugin) decides what to open; tv-bridge only talks to the TVs, as their
 - **Apple TV:** the Companion protocol (`pyatv`, the iPhone's remote): it opens the link, or the
   app by its bundle id when tvOS refuses the link.
 
+After a launch, it can watch the TV until the title's app leaves it ([The watch](#the-watch)),
+so StreamHub asks *Did you watch …?* at the right time.
+
 ## Run
 
 Run it where it reaches the TVs: in the home network, or on a host routed to it. Its port needs
@@ -40,7 +43,8 @@ volumes:
 ```
 
 Then pair each TV once, the TV on: `docker compose exec -it tv-bridge tv-bridge pair living`
-asks for the PIN the TV shows. `tv-bridge apps box` lists an Apple TV's apps and their bundle
+asks for the PIN the TV shows (for an Apple TV also `tv-bridge pair box airplay`, optional: see
+[The watch](#the-watch)). `tv-bridge apps box` lists an Apple TV's apps and their bundle
 ids; `tv-bridge launch living https://www.netflix.com/title/80100172` tries one.
 
 In StreamHub's settings: tv-bridge's address (`http://tv-bridge:8080`), the same key, and the
@@ -58,6 +62,31 @@ mDNS needs the host's network: in Docker `network_mode: host`, or without Docker
 environment (each release has `tv-bridge_X.Y.Z.tar.gz`: the program and its pinned packages,
 `pip install --require-hashes --no-deps -r requirements.txt`; Python 3.11 or later, 64-bit).
 `TV_BRIDGE_HOST` sets the address it listens on.
+
+## The watch
+
+StreamHub asks for a watch with each launch (`"watch": true`). tv-bridge keeps the TV's connection
+open and follows what the TV itself pushes (no polling of the TV):
+
+| TV                       | What it reports (library)                                                                   | The watch ends                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Android TV, Google TV    | the app in front and the power (androidtvremote2: current app, is on, available)            | the app away 20 s, standby, the TV unreachable 20 s                      |
+| Apple TV, AirPlay paired | what plays, in which app (pyatv: MRP's push updates through AirPlay), the power (Companion) | the app playing or paused no more for 20 s, standby, the connection lost |
+| Apple TV, Companion only | the power (pyatv: Companion's SystemStatus), the connection                                 | standby, the connection lost                                             |
+
+- The app to watch is the launch's app (its Play Store id or bundle id), or, for a link alone, the
+  first app the TV reports after it. Apps before the title's appears do not count.
+- An app not reported within 60 seconds (Android TV) or 10 minutes (Apple TV: it reports an app
+  only once it plays) leaves the watch seeing none (`"app": false`): StreamHub then asks on
+  returning to Jellyfin, as without a watch.
+- One watch per TV, and one launch per TV at a time: a new launch there ends the watch before
+  once it opened something (`replaced`); a failed one leaves it. A watch lasts
+  `watch_minutes` at most (240; `0`: no watches) and is answered for an hour after it ended.
+  Watches are kept in memory only: after a restart StreamHub asks anyway.
+- An Apple TV reports its app only with AirPlay paired too, once, beside Companion:
+  `tv-bridge pair box airplay` (the PIN the TV shows). Without it, only standby ends the watch.
+- On an Android TV that shows *Use keyboard on mobile device* the app is not reported (the
+  protocol's keyboard messages carry it); standby still is.
 
 ## Two tv-bridges
 
@@ -97,7 +126,10 @@ one (with what it needs), `--upgrade` all. Renovate does the same in its pull re
 
 `POST /launch` with the header `X-TV-Bridge-Token` and `{"tv": "living", "link": "https://…",
 "app": "com.netflix.ninja"}` (a link, an app or both): `200 {"mode": "link" | "app"}` (what was
-opened), `409` the TV is not paired, `504` it does not answer, `502` it refused. `GET /health`.
+opened), `409` the TV is not paired, `504` it does not answer, `502` it refused. With `"watch":
+true` also `"watch": "<id>"`; `GET /watch/<id>` (with the key) then answers `{"state": "watching" |
+"ended", "reason": "app" | "standby" | "lost" | "timeout" | "replaced", "app": true | false}`
+(`app`: whether it sees the TV's app), `404` for a watch it does not know. `GET /health`.
 With the key also: `GET /state` (the pairings and the addresses found, for the peer), `GET /status`
 (each TV's configured and found address, whether they differ, whether paired), `GET /metrics`
 (the same for Prometheus). The key also as HTTP Basic's password (any user name).
